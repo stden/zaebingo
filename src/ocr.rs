@@ -48,24 +48,26 @@ pub fn build_prompt(rows_hint: Option<usize>, cols_hint: Option<usize>) -> Strin
     };
     format!(
         "You are an expert OCR assistant for a music bingo game («Музыкальное ЗаеБинго»). \
-        The image shows a paper or digital bingo card containing a rectangular grid of songs \
-        (commonly 4x9 personal or 5x5 team cards, Russian/Estonian/English/international hits). \
+        The image shows a printed or handwritten paper bingo sheet or screenshot containing a rectangular grid of songs: \
+        commonly either a 4x9 personal sheet (36 cells, columns A-I, rows 1-4) or a 5x5 team sheet (25 cells, columns A-E, rows 1-5). \
         {}Carefully detect the exact grid dimensions (rows x cols) and read EVERY cell row by row, \
         top to bottom, left to right (row 0..rows-1, col 0..cols-1). \
-        Ignore decorative headers, logos, borders, table numbers, or QR codes outside the song grid. \
+        Ignore headers, @ZAEBINGO_TLN branding, rules blocks, prize checkboxes below the table, column/row letters, or QR codes outside the song grid. \
         Preserve exact original spelling and script (Cyrillic stays Cyrillic, Latin stays Latin). \
+        IMPORTANT: Printed light-grey background shading inside center cells (D2-F3 on 4x9) or diagonals (X on 5x5) is only a prize-zone highlight, NOT a player mark! \
+        Blank cells with no song text must stay empty strings (`artist: \"\"`, `title: \"\"`, `raw: \"\"`). \
+        Real ЗаеБинго sheets do NOT have FREE bonus squares. \
         For each cell:\n\
         - artist: artist/band name if printed or clearly separable (empty string if not shown)\n\
         - title: song title (if only one line of text exists without artist, put it in title)\n\
-        - raw: exact full text read from the cell\n\
-        - is_free: true if the cell is a FREE / BONUS / ЗаеБинго logo / star / empty bonus square\n\
-        - already_marked: true if a pen/marker cross, X, checkmark, circle, or shading clearly marks the cell\n\
+        - raw: exact full text read from the cell (empty string if cell is blank)\n\
+        - already_marked: true ONLY if a handwritten pen/marker cross, X, checkmark, or circle crosses out the song text\n\
         Return ONLY valid JSON matching this schema:\n\
         {{\n\
-          \"rows\": 5,\n\
-          \"cols\": 5,\n\
+          \"rows\": 4,\n\
+          \"cols\": 9,\n\
           \"cells\": [\n\
-            {{\"row\": 0, \"col\": 0, \"artist\": \"Руки Вверх\", \"title\": \"Крошка моя\", \"raw\": \"Руки Вверх - Крошка моя\", \"is_free\": false, \"already_marked\": false}}\n\
+            {{\"row\": 0, \"col\": 0, \"artist\": \"Руки Вверх\", \"title\": \"Крошка моя\", \"raw\": \"Руки Вверх — Крошка моя\", \"already_marked\": false}}\n\
           ],\n\
           \"notes\": \"optional brief note in Russian about quality/glare or empty string\"\n\
         }}\n\
@@ -172,16 +174,12 @@ pub fn normalize_ocr_payload(
                 .unwrap_or("")
                 .trim()
                 .to_string();
-            let is_free = src
-                .and_then(|s| s.get("is_free"))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
             let already_marked = src
                 .and_then(|s| s.get("already_marked"))
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
 
-            if title.is_empty() && !raw.is_empty() && !is_free {
+            if title.is_empty() && !raw.is_empty() {
                 let (parsed_artist, parsed_title) = if let Some((a, t)) = raw.split_once(" — ") {
                     (Some(a.trim()), t.trim())
                 } else if let Some((a, t)) = raw.split_once(" - ") {
@@ -205,15 +203,6 @@ pub fn normalize_ocr_payload(
                     artist.clone()
                 };
             }
-            if is_free && title.is_empty() {
-                title = "FREE".to_string();
-                artist.clear();
-                raw = if raw.is_empty() {
-                    "FREE".to_string()
-                } else {
-                    raw
-                };
-            }
 
             cells_out.push(json!({
                 "row": r,
@@ -221,8 +210,7 @@ pub fn normalize_ocr_payload(
                 "artist": artist.chars().take(120).collect::<String>(),
                 "title": title.chars().take(160).collect::<String>(),
                 "raw": raw.chars().take(240).collect::<String>(),
-                "is_free": is_free,
-                "already_marked": already_marked || is_free,
+                "already_marked": already_marked,
             }));
         }
     }
@@ -421,10 +409,13 @@ mod tests {
 
     #[test]
     fn test_build_prompt_variants() {
+        let base = build_prompt(None, None);
+        assert!(!base.contains("EXACTLY"));
+        assert!(base.contains("D2-F3"));
+        assert!(base.contains("do NOT have FREE"));
         assert!(build_prompt(Some(4), Some(5)).contains("EXACTLY 4 rows by 5 columns"));
         assert!(build_prompt(Some(4), None).contains("4 rows"));
         assert!(build_prompt(None, Some(5)).contains("5 columns"));
-        assert!(!build_prompt(None, None).contains("EXACTLY"));
     }
 
     #[test]
@@ -439,7 +430,7 @@ mod tests {
                 { "row": 99, "col": 0, "raw": "OutOfBounds — IgnoredBounds" },
                 { "row": 0, "col": 99, "raw": "OutOfCol" },
                 { "row": 0, "col": 1, "raw": "Руки Вверх — Крошка моя" },
-                { "row": 1, "col": 0, "is_free": true }
+                { "row": 1, "col": 0 }
             ],
             "notes": "Блик"
         });
@@ -450,8 +441,8 @@ mod tests {
         assert_eq!(norm["cells"][0]["already_marked"], true);
         assert_eq!(norm["cells"][1]["artist"], "Руки Вверх");
         assert_eq!(norm["cells"][1]["title"], "Крошка моя");
-        assert_eq!(norm["cells"][2]["title"], "FREE");
-        assert_eq!(norm["cells"][2]["already_marked"], true);
+        assert_eq!(norm["cells"][2]["title"], "");
+        assert_eq!(norm["cells"][2]["already_marked"], false);
         assert_eq!(norm["cells"][3]["artist"], "Dup");
 
         // Cover " - " split both with empty and non-empty artist, plus unfilled slots (unplaced.next() == None)
@@ -470,12 +461,11 @@ mod tests {
         assert_eq!(n2["cells"][2]["raw"], "Кино");
         assert_eq!(n2["cells"][3]["title"], "");
 
-        let solo = json!({ "cells": [{ "raw": "Батарейка" }, { "title": "SoloTitle" }, { "is_free": true, "raw": "BONUS" }, { "is_free": true, "title": "FREE_TITLE" }] });
+        let solo = json!({ "cells": [{ "raw": "Батарейка" }, { "title": "SoloTitle" }] });
         let n3 = normalize_ocr_payload(&solo, Some(2), Some(2)).unwrap();
         assert_eq!(n3["cells"][0]["title"], "Батарейка");
         assert_eq!(n3["cells"][1]["raw"], "SoloTitle");
-        assert_eq!(n3["cells"][2]["raw"], "BONUS");
-        assert_eq!(n3["cells"][3]["title"], "FREE_TITLE");
+        assert_eq!(n3["cells"][2]["raw"], "");
     }
 
     #[test]
@@ -551,7 +541,7 @@ mod tests {
                                         { "row": 0, "col": 0, "artist": "ABBA", "title": "Dancing Queen" },
                                         { "row": 0, "col": 1, "artist": "Queen", "title": "Radio Ga Ga" },
                                         { "row": 1, "col": 0, "artist": "Кино", "title": "Группа крови" },
-                                        { "row": 1, "col": 1, "is_free": true }
+                                        { "row": 1, "col": 1, "artist": "Жуки", "title": "Батарейка" }
                                     ],
                                     "notes": ""
                                 })

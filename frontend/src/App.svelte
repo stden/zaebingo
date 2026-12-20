@@ -7,12 +7,12 @@
   import GoalModal from "./components/GoalModal.svelte";
   import LibraryModal from "./components/LibraryModal.svelte";
   import PinModal from "./components/PinModal.svelte";
+  import PrizePanel from "./components/PrizePanel.svelte";
   import RulesModal from "./components/RulesModal.svelte";
   import ScanModal from "./components/ScanModal.svelte";
   import ShazamBanner from "./components/ShazamBanner.svelte";
   import ShazamSearchModal from "./components/ShazamSearchModal.svelte";
   import TrackModal from "./components/TrackModal.svelte";
-  import { getPatternLabel } from "./lib/bingo.js";
   import { createGameStore } from "./lib/store.svelte.js";
 
   let { store = createGameStore() } = $props();
@@ -33,7 +33,6 @@
   });
 
   const brandTitle = $derived(store.serverConfig.brand_name || "Z.HARA");
-  const goalLabel = $derived(getPatternLabel(store.effectivePattern));
   const tabsView = $derived(
     store.game.cards.map((card) => ({
       id: card.id,
@@ -120,7 +119,7 @@
 
     <div class="status-strip">
       <button type="button" class="goal-pill" onclick={() => store.openModal("goal")}>
-        {`🏆 ${goalLabel}`}
+        {`🏆 Призы ${store.prizeLedger.totalRemaining}/${store.prizeLedger.totalCount}`}
       </button>
       <button
         type="button"
@@ -150,6 +149,7 @@
 
   <main class="main-area">
     <ShazamBanner {store} />
+    <PrizePanel {store} />
     <BingoGrid {store} />
   </main>
 

@@ -185,7 +185,6 @@ export function findMatchesAcrossCards(cards, queryTitle, queryArtist = "", thre
   for (const card of cards) {
     const cols = card.cols;
     card.cells.forEach((cell, idx) => {
-      if (cell.is_free) return;
       const { text, artist } = readCellFields(cell);
       if (!text && !artist) return;
       const score = matchScore(queryTitle, queryArtist, text, artist);
@@ -216,7 +215,6 @@ export function searchCardsLocal(cards, query) {
   for (const card of cards) {
     const cols = card.cols;
     card.cells.forEach((cell, idx) => {
-      if (cell.is_free) return;
       const { text, artist } = readCellFields(cell);
       if (!text && !artist) return;
       const combined = normalizePhonetic(`${artist} ${text}`);

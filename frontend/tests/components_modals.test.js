@@ -65,8 +65,8 @@ describe("Modal & feature Svelte components", () => {
       cols: 2,
       confidence: "",
       cells: [
-        { title: "T", artist: "A", is_free: false },
-        { title: "FREE", artist: "", is_free: true },
+        { title: "T", artist: "A", already_marked: false },
+        { title: "Marked", artist: "Art", already_marked: true },
       ],
     });
     await pScan;
@@ -240,20 +240,21 @@ describe("Modal & feature Svelte components", () => {
     await fireEvent.click(libView.getByLabelText("Закрыть"));
     libView.unmount();
 
-    // GoalModal (4x9 and 5x5)
-    store.setPattern = vi.fn();
+    // GoalModal (full 13-prize round tracker + game toggles)
+    store.game.prizeMarks[0] = true;
+    store.togglePrizeSlot = vi.fn();
     store.setAutoMark = vi.fn();
     store.setAutoInterval = vi.fn();
     store.setWakeLock = vi.fn();
     const goalView = render(GoalModal, { props: { store } });
-    await fireEvent.click(goalView.getByText("Центр D2–F3"));
+    expect(goalView.getByText(/Личная 4×9 \(10 призов\)/)).toBeTruthy();
+    expect(goalView.getByText(/Командная 5×5 \(3 приза\)/)).toBeTruthy();
+    await fireEvent.click(goalView.getByLabelText("Да, детка!: приз 1"));
+    expect(store.togglePrizeSlot).toHaveBeenCalledWith(0);
     const boxes = goalView.container.querySelectorAll('input[type="checkbox"]');
     await fireEvent.click(boxes[0]);
     await fireEvent.click(boxes[1]);
     await fireEvent.change(goalView.container.querySelector("select"), { target: { value: "20" } });
-    store.selectCard(store.game.cards[1].id);
-    flushSync();
-    await fireEvent.click(goalView.getByText("Всё поле"));
     await fireEvent.click(goalView.getByLabelText("Закрыть"));
     goalView.unmount();
 
@@ -317,17 +318,20 @@ describe("Modal & feature Svelte components", () => {
     await fireEvent.click(cellView.getByLabelText("Закрыть"));
     cellView.unmount();
 
-    // ClosestModal (completed column + partially empty column)
+    // ClosestModal (completed, incomplete, and exhausted simultaneous combinations)
     const c0 = store.activeCard;
-    c0.cells[0] = { artist: "A", title: "Track1", raw: "A — Track1", marked: true, is_free: false };
-    c0.cells[9] = { artist: "B", title: "Track2", raw: "B — Track2", marked: true, is_free: false };
-    c0.cells[18] = { artist: "C", title: "Track3", raw: "C — Track3", marked: true, is_free: false };
-    c0.cells[27] = { artist: "D", title: "Track4", raw: "D — Track4", marked: true, is_free: false };
-    c0.cells[1] = { artist: "E", title: "HasTitle", raw: "HasTitle", marked: false, is_free: false };
-    store.setPattern("column");
+    c0.cells[0] = { artist: "A", title: "Track1", raw: "A — Track1", marked: true };
+    c0.cells[9] = { artist: "B", title: "Track2", raw: "B — Track2", marked: true };
+    c0.cells[18] = { artist: "C", title: "Track3", raw: "C — Track3", marked: true };
+    c0.cells[27] = { artist: "D", title: "Track4", raw: "D — Track4", marked: true };
+    c0.cells[1] = { artist: "E", title: "HasTitle", raw: "HasTitle", marked: false };
+    c0.cells[12] = { artist: "Z", title: "CenterSong", raw: "Z — CenterSong", marked: false };
     const closestView = render(ClosestModal, { props: { store } });
-    expect(closestView.getByText("✅ Готово!")).toBeTruthy();
+    expect(closestView.getAllByText(/Готово! Кричите/).length).toBeGreaterThan(0);
     expect(closestView.getAllByText(/HasTitle/).length).toBeGreaterThan(0);
+    for (let i = 0; i < 4; i++) store.game.prizeMarks[i] = true;
+    flushSync();
+    expect(closestView.getAllByText(/Разыграно/).length).toBeGreaterThan(0);
     await fireEvent.click(closestView.getByLabelText("Закрыть"));
   });
 });

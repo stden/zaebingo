@@ -1,12 +1,19 @@
 import { AudioRecorderController, PreviewPlayer } from "./audio.js";
 import {
+  PRIZE_COUNT,
+  cellHasSong,
   evaluateCard,
-  getCallPhrase,
-  isTeamCard,
-  normalizePatternForCard,
+  getPrizeLedger,
+  isCellClosed,
+  normalizePrizeMarks,
 } from "./bingo.js";
 import { parseSyncedLyrics } from "./lyrics.js";
-import { cellCoord, findMatchesAcrossCards, searchCardsLocal } from "./matcher.js";
+import {
+  cellCoord,
+  findMatchesAcrossCards,
+  normalizePhonetic,
+  searchCardsLocal,
+} from "./matcher.js";
 import { downloadCardsPdf } from "./pdf.js";
 import { uploadCardPhoto } from "./scanner.js";
 import {
@@ -93,8 +100,8 @@ export function createGameStore(recorder = new AudioRecorderController()) {
   let toastTimer = null;
 
   const activeCard = $derived(game.cards.find((c) => c.id === game.activeCardId) || game.cards[0]);
-  const effectivePattern = $derived(normalizePatternForCard(activeCard, activeCard.goal));
-  const evalRes = $derived(evaluateCard(activeCard, effectivePattern));
+  const prizeLedger = $derived(getPrizeLedger(game.prizeMarks));
+  const evalRes = $derived(evaluateCard(activeCard, game.prizeMarks));
   const localMatches = $derived(searchQuery ? searchCardsLocal(game.cards, searchQuery) : []);
 
   const otherTabsHits = $derived.by(() => {
@@ -113,7 +120,7 @@ export function createGameStore(recorder = new AudioRecorderController()) {
     return matches.filter((m) => {
       const card = game.cards.find((c) => c.id === m.cardId);
       const cell = card && card.cells[m.cellIndex];
-      return Boolean(cell && !cell.is_free && !cell.marked);
+      return Boolean(cell && cellHasSong(cell) && !cell.marked);
     });
   }
 
@@ -121,16 +128,22 @@ export function createGameStore(recorder = new AudioRecorderController()) {
   const unmarkedShazam = $derived(filterUnmarked(shazamMatches));
 
   const progressText = $derived.by(() => {
-    if (evalRes.isBingo) {
-      return `🎉 БИНГО! (${evalRes.winningLabel}) · ${evalRes.markedCount}/${evalRes.totalCount}`;
+    if (evalRes.allExhausted) {
+      return `Призы за этот бланк разыграны · ${evalRes.markedCount}/${evalRes.totalCount}`;
     }
-    if (evalRes.closestRemaining === 1) {
-      return `🔥 1 до ${evalRes.closestName}! · ${evalRes.markedCount}/${evalRes.totalCount}`;
+    if (evalRes.isBingo) {
+      return `🎉 «${evalRes.primaryWin.call}» (${evalRes.primaryWin.lineName}) · ${evalRes.markedCount}/${evalRes.totalCount}`;
+    }
+    if (evalRes.nextTarget && evalRes.nextTarget.missing.length <= 2) {
+      return `🔥 ${evalRes.nextTarget.missing.length} до «${evalRes.nextTarget.call}» (${evalRes.nextTarget.name}) · ${evalRes.markedCount}/${evalRes.totalCount}`;
     }
     return `Отмечено ${evalRes.markedCount}/${evalRes.totalCount}`;
   });
 
-  const progressHot = $derived(evalRes.isBingo || evalRes.closestRemaining === 1);
+  const progressHot = $derived(
+    !evalRes.allExhausted &&
+      (evalRes.isBingo || Boolean(evalRes.nextTarget && evalRes.nextTarget.missing.length <= 2))
+  );
 
   const filteredLibrary = $derived.by(() => {
     let items = game.library;
@@ -172,25 +185,31 @@ export function createGameStore(recorder = new AudioRecorderController()) {
   }
 
   function checkAndCelebrate(card) {
-    const goalId = normalizePatternForCard(card, card.goal);
-    const res = evaluateCard(card, goalId);
-    if (!res.isBingo || game.celebratedKeys.includes(res.winningKey)) return;
-    game.celebratedKeys.push(res.winningKey);
+    const res = evaluateCard(card, game.prizeMarks);
+    const freshWins = res.completedWins.filter((w) => !game.celebratedKeys.includes(w.winKey));
+    if (freshWins.length === 0) return;
+
+    freshWins.forEach((w) => game.celebratedKeys.push(w.winKey));
     persist();
     vibrate([120, 60, 120, 60, 240]);
+
+    const win = freshWins[0];
     const cols = card.cols;
-    const songs = Array.from(res.winningCells)
-      .sort((a, b) => a - b)
-      .map((idx) => {
-        const c = card.cells[idx];
-        const coord = cellCoord(Math.floor(idx / cols), idx % cols);
-        const label = c.is_free ? "FREE (бонус)" : c.artist ? `${c.artist} — ${c.title}` : c.title;
-        return `[${coord}] ${label}`;
-      });
+    const songs = win.cells.map((idx) => {
+      const c = card.cells[idx];
+      const coord = cellCoord(Math.floor(idx / cols), idx % cols);
+      return `[${coord}] ${cellTextKey(c)}`;
+    });
+
     bingoOverlay = {
-      meta: `${card.name} · ${res.winningLabel}`,
-      phrase: getCallPhrase(card, res.patternId),
+      cardId: card.id,
+      meta: `${card.name} · ${win.lineName}`,
+      ruleLabel: win.ruleLabel,
+      phrase: win.call,
+      remaining: win.remaining,
+      nextSlotIndex: win.nextSlotIndex,
       songs,
+      extraWins: freshWins.slice(1).map((w) => `${w.lineName} · «${w.call}»`),
     };
   }
 
@@ -200,7 +219,7 @@ export function createGameStore(recorder = new AudioRecorderController()) {
   }
 
   function addCard() {
-    const card = createCard(`Карточка ${game.cards.length + 1}`, 4, 9, null, "column");
+    const card = createCard(`Карточка ${game.cards.length + 1}`, 4, 9);
     game.cards.push(card);
     game.activeCardId = card.id;
     persist();
@@ -209,17 +228,58 @@ export function createGameStore(recorder = new AudioRecorderController()) {
   function toggleCellMark(cardId, cellIndex, forceState = null) {
     const card = game.cards.find((c) => c.id === cardId);
     const cell = card && card.cells[cellIndex];
-    if (!cell || cell.is_free) return;
+    if (!cell) return;
+    if (!cellHasSong(cell)) {
+      if (cell.marked) {
+        cell.marked = false;
+        persist();
+      } else {
+        showToast("Пустая клетка не засчитывается.");
+      }
+      return;
+    }
+
     const prev = Boolean(cell.marked);
     const next = forceState === null ? !prev : Boolean(forceState);
     if (prev === next) return;
 
-    undoStack.push({ cardId, cellIndex, prev });
+    if (!next) {
+      undoStack.push({ cardId, cellIndex, prev });
+      if (undoStack.length > 50) undoStack.shift();
+      cell.marked = false;
+      vibrate(10);
+      persist();
+      return;
+    }
+
+    const songNorm = normalizePhonetic(cellTextKey(cell));
+    const batch = [{ cardId, cellIndex, prev: false }];
+    const touched = Object.create(null);
+    cell.marked = true;
+    touched[card.id] = card;
+
+    for (const otherCard of game.cards) {
+      otherCard.cells.forEach((otherCell, otherIdx) => {
+        if (otherCard.id === cardId && otherIdx === cellIndex) return;
+        if (!cellHasSong(otherCell) || otherCell.marked) return;
+        if (normalizePhonetic(cellTextKey(otherCell)) === songNorm) {
+          otherCell.marked = true;
+          batch.push({ cardId: otherCard.id, cellIndex: otherIdx, prev: false });
+          touched[otherCard.id] = otherCard;
+        }
+      });
+    }
+
+    undoStack.push(batch.length === 1 ? batch[0] : batch);
     if (undoStack.length > 50) undoStack.shift();
-    cell.marked = next;
-    vibrate(next ? 20 : 10);
+    vibrate(20);
     persist();
-    if (next) checkAndCelebrate(card);
+    for (const touchedCard of Object.values(touched)) {
+      checkAndCelebrate(touchedCard);
+    }
+    if (batch.length > 1) {
+      showToast(`Общая песня: отмечено еще на ${batch.length - 1} кл.`);
+    }
   }
 
   function applyBatchMark(matches) {
@@ -232,7 +292,7 @@ export function createGameStore(recorder = new AudioRecorderController()) {
       seen[key] = true;
       const card = game.cards.find((c) => c.id === m.cardId);
       const cell = card && card.cells[m.cellIndex];
-      if (!cell || cell.is_free || cell.marked) continue;
+      if (!cell || !cellHasSong(cell) || cell.marked) continue;
       batch.push({ cardId: m.cardId, cellIndex: m.cellIndex, prev: false });
       cell.marked = true;
       touched[card.id] = card;
@@ -258,18 +318,44 @@ export function createGameStore(recorder = new AudioRecorderController()) {
     showToast(entries.length > 1 ? `Отменено отметок: ${entries.length}.` : "Отметка возвращена.");
   }
 
+  function togglePrizeSlot(slotIndex) {
+    if (slotIndex < 0 || slotIndex >= PRIZE_COUNT) return;
+    const next = normalizePrizeMarks(game.prizeMarks);
+    next[slotIndex] = !next[slotIndex];
+    game.prizeMarks = next;
+    persist();
+    if (!next[slotIndex]) {
+      checkAndCelebrate(activeCard);
+    }
+  }
+
+  function claimPrizeForOverlay() {
+    if (!bingoOverlay) return;
+    const slot = bingoOverlay.nextSlotIndex;
+    const phrase = bingoOverlay.phrase;
+    if (slot >= 0) {
+      const next = normalizePrizeMarks(game.prizeMarks);
+      next[slot] = true;
+      game.prizeMarks = next;
+      persist();
+      showToast(`Приз «${phrase}» отмечен!`);
+    }
+    bingoOverlay = null;
+  }
+
   function resetAllCardsMarks() {
     if (!window.confirm("Начать новый раунд и снять все отметки со всех карточек?")) return;
     undoStack = [];
     shazamMatches = [];
     game.celebratedKeys = [];
+    game.prizeMarks = new Array(PRIZE_COUNT).fill(false);
     game.cards.forEach((card) => {
       card.cells.forEach((c) => {
-        c.marked = Boolean(c.is_free);
+        c.marked = false;
       });
     });
     persist();
-    showToast("Новый раунд! Все отметки сняты.");
+    showToast("Новый раунд! Все отметки и призы сброшены.");
   }
 
   function loadDemoIntoActiveCard() {
@@ -283,11 +369,10 @@ export function createGameStore(recorder = new AudioRecorderController()) {
     const newName = String(name).trim() || activeCard.name;
     const newRows = clampDim(rowsRaw, activeCard.rows);
     const newCols = clampDim(colsRaw, activeCard.cols);
-    const resized = createCard(newName, newRows, newCols, activeCard.cells, activeCard.goal);
+    const resized = createCard(newName, newRows, newCols, activeCard.cells);
     activeCard.name = newName;
     activeCard.rows = resized.rows;
     activeCard.cols = resized.cols;
-    activeCard.goal = resized.goal;
     activeCard.cells = resized.cells;
     persist();
     closeModal();
@@ -305,7 +390,7 @@ export function createGameStore(recorder = new AudioRecorderController()) {
       game.cards[idx] = updated;
       persist();
       closeModal();
-      const filled = updated.cells.filter((c) => !c.is_free && (c.title || c.artist)).length;
+      const filled = updated.cells.filter((c) => cellHasSong(c)).length;
       showToast(`Заполнено песен: ${filled} (существующие отметки сохранены)`);
     } catch (err) {
       showToast(err.message);
@@ -314,7 +399,7 @@ export function createGameStore(recorder = new AudioRecorderController()) {
 
   function clearActiveCardMarks() {
     activeCard.cells.forEach((c) => {
-      c.marked = Boolean(c.is_free);
+      c.marked = false;
     });
     game.celebratedKeys = game.celebratedKeys.filter((k) => !k.startsWith(`${activeCard.id}:`));
     persist();
@@ -329,8 +414,7 @@ export function createGameStore(recorder = new AudioRecorderController()) {
         String(parsed.name || "Импорт"),
         clampDim(parsed.rows, 4),
         clampDim(parsed.cols, 9),
-        parsed.cells,
-        parsed.goal
+        parsed.cells
       );
       game.cards.push(imported);
       game.activeCardId = imported.id;
@@ -360,27 +444,16 @@ export function createGameStore(recorder = new AudioRecorderController()) {
     openModal("cell");
   }
 
-  function saveCellEdit(title, artist, isFree, isMarked) {
+  function saveCellEdit(title, artist, isMarked) {
     const card = game.cards.find((c) => c.id === editingCellCtx.cardId);
     const cell = card.cells[editingCellCtx.cellIndex];
     cell.title = title.trim();
     cell.artist = artist.trim();
-    cell.is_free = Boolean(isFree);
-    cell.marked = cell.is_free || Boolean(isMarked);
+    cell.marked = cellHasSong(cell) && Boolean(isMarked);
     cell.raw = cell.artist ? `${cell.artist} — ${cell.title}` : cell.title;
     persist();
     closeModal();
     if (cell.marked) checkAndCelebrate(card);
-  }
-
-  function setPattern(id) {
-    const norm = normalizePatternForCard(activeCard, id);
-    activeCard.goal = norm;
-    if (!isTeamCard(activeCard) || norm === "full") {
-      game.pattern = norm;
-    }
-    persist();
-    checkAndCelebrate(activeCard);
   }
 
   function setAutoMark(val) {
@@ -815,7 +888,7 @@ export function createGameStore(recorder = new AudioRecorderController()) {
   async function importCardsFromHash(hash) {
     if (!hash || !hash.startsWith("#cards=")) return;
     const hasNonDefault = game.cards.some((card) =>
-      card.cells.some((c) => !c.is_free && (c.marked || c.title.trim() || c.artist.trim()))
+      card.cells.some((c) => c.marked || cellHasSong(c))
     );
     try {
       const imported = await decodeCardsFromHash(hash);
@@ -829,9 +902,6 @@ export function createGameStore(recorder = new AudioRecorderController()) {
       }
       game.cards = imported.cards;
       game.activeCardId = imported.cards[0].id;
-      if (imported.goal) {
-        game.pattern = normalizePatternForCard(imported.cards[0], imported.goal);
-      }
       game.celebratedKeys = [];
       undoStack = [];
       shazamMatches = [];
@@ -915,6 +985,9 @@ export function createGameStore(recorder = new AudioRecorderController()) {
       }
       game.cards = imported;
       game.activeCardId = imported[0].id;
+      if (Array.isArray(data.prize_marks)) {
+        game.prizeMarks = normalizePrizeMarks(data.prize_marks);
+      }
       game.celebratedKeys = [];
       undoStack = [];
       shazamMatches = [];
@@ -942,10 +1015,9 @@ export function createGameStore(recorder = new AudioRecorderController()) {
             rows: card.rows,
             cols: card.cols,
             songs: card.cells.map((c) => cellTextKey(c)),
-            marks: card.cells.map((c) => Boolean(c.marked || c.is_free)),
-            goal: normalizePatternForCard(card, card.goal),
+            marks: card.cells.map((c) => isCellClosed(c)),
           })),
-          prize_marks: [],
+          prize_marks: game.prizeMarks,
         }),
       });
       showToast("Колода сохранена в PostgreSQL!");
@@ -1011,7 +1083,7 @@ export function createGameStore(recorder = new AudioRecorderController()) {
     get drawerLyricsError() { return drawerLyricsError; },
     get playerState() { return playerState; },
     get activeCard() { return activeCard; },
-    get effectivePattern() { return effectivePattern; },
+    get prizeLedger() { return prizeLedger; },
     get evalRes() { return evalRes; },
     get localMatches() { return localMatches; },
     get otherTabsHits() { return otherTabsHits; },
@@ -1038,7 +1110,8 @@ export function createGameStore(recorder = new AudioRecorderController()) {
     deleteActiveCard,
     openCellEditor,
     saveCellEdit,
-    setPattern,
+    togglePrizeSlot,
+    claimPrizeForOverlay,
     setAutoMark,
     setAutoInterval,
     setWakeLock,

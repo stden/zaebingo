@@ -3,7 +3,7 @@
  * Renders 4×9 personal sheets in A4 Landscape and 5×5 team sheets in A4 Portrait.
  */
 
-import { CENTER_4X9_INDICES, CROSS_5X5_INDICES, isTeamCard } from "./bingo.js";
+import { CENTER_4X9_INDICES, CROSS_5X5_INDICES, isCellClosed, isTeamCard } from "./bingo.js";
 
 const A4_SHORT_PT = 595.28;
 const A4_LONG_PT = 841.89;
@@ -133,37 +133,41 @@ export async function renderCardToJpeg(card, options = {}) {
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, imgWidth, imgHeight);
 
-  const marginX = 76;
-  const headerTop = 58;
-  const gridTop = 186;
-  const gridBottom = imgHeight - 86;
+  const marginX = 72;
+  const headerTop = 44;
+  const gridTop = 148;
+  const gridBottom = landscape ? imgHeight - 196 : imgHeight - 218;
   const gridLeft = marginX + 34;
   const gridWidth = imgWidth - gridLeft - marginX;
   const gridHeight = gridBottom - gridTop;
 
   ctx.fillStyle = "#111827";
-  ctx.font = "bold 42px system-ui, sans-serif";
+  ctx.font = "bold 40px system-ui, sans-serif";
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
-  ctx.fillText(`🎵 ЗаеБинго · ${card.name}`, marginX, headerTop);
+  ctx.fillText(
+    team ? `КОМАНДНОЕ ЗАЕБИНГО · ${card.name}` : `МУЗЫКАЛЬНОЕ ЗАЕБИНГО · ${card.name}`,
+    marginX,
+    headerTop
+  );
 
   ctx.fillStyle = "#4b5563";
-  ctx.font = "600 22px system-ui, sans-serif";
+  ctx.font = "600 20px system-ui, sans-serif";
   const subtitle = team
-    ? "Командный бланк 5×5 · Обе диагонали («Аллилуйя!») · Всё поле («Мы вынесли всех!»)"
-    : `Личный бланк ${rows}×${cols} · Столбец («Да, детка!») · Центр D2–F3 («В яблочко!») · Ряд («Бинго!») · Всё поле («Заебинго!»)`;
-  ctx.fillText(subtitle, marginX, headerTop + 56);
+    ? "Командный бланк 5×5 · @ZAEBINGO_TLN · Выигрыши действуют одновременно"
+    : `Личный бланк ${rows}×${cols} · @ZAEBINGO_TLN · Все комбинации действуют одновременно`;
+  ctx.fillText(subtitle, marginX, headerTop + 50);
 
   const cellW = gridWidth / cols;
   const cellH = gridHeight / rows;
   const letters = "ABCDEFGHI";
 
-  ctx.fillStyle = "#6b7280";
+  ctx.fillStyle = "#374151";
   ctx.font = "bold 20px system-ui, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   for (let c = 0; c < cols; c++) {
-    ctx.fillText(letters[c] || String(c + 1), gridLeft + c * cellW + cellW / 2, gridTop - 22);
+    ctx.fillText(letters[c] || String(c + 1), gridLeft + c * cellW + cellW / 2, gridTop - 20);
   }
   for (let r = 0; r < rows; r++) {
     ctx.fillText(String(r + 1), gridLeft - 22, gridTop + r * cellH + cellH / 2);
@@ -179,23 +183,23 @@ export async function renderCardToJpeg(card, options = {}) {
     const x = gridLeft + c * cellW;
     const y = gridTop + r * cellH;
     const cell = card.cells[i];
-    const marked = includeMarks && Boolean(cell && (cell.marked || cell.is_free));
+    const marked = includeMarks && isCellClosed(cell);
     const shaded =
       (isPersonalCenter && centerSet.has(i)) ||
       (team && crossSet.has(i));
 
-    ctx.fillStyle = marked ? "#fde68a" : shaded ? "#f3e8ff" : "#ffffff";
+    ctx.fillStyle = marked ? "#fde68a" : shaded ? "#e5e7eb" : "#ffffff";
     ctx.fillRect(x, y, cellW, cellH);
 
-    ctx.strokeStyle = shaded ? "#7c3aed" : "#1f2937";
-    ctx.lineWidth = shaded ? 2.5 : 1.5;
+    ctx.strokeStyle = "#111827";
+    ctx.lineWidth = shaded ? 2.4 : 1.5;
     ctx.strokeRect(x, y, cellW, cellH);
 
     ctx.fillStyle = "#9ca3af";
-    ctx.font = "600 13px system-ui, sans-serif";
+    ctx.font = "600 12px system-ui, sans-serif";
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
-    ctx.fillText(`${letters[c] || String(c + 1)}${r + 1}`, x + 7, y + 6);
+    ctx.fillText(`${letters[c] || String(c + 1)}${r + 1}`, x + 6, y + 5);
 
     const text = cell && cell.title
       ? cell.artist
@@ -204,11 +208,11 @@ export async function renderCardToJpeg(card, options = {}) {
       : "";
     if (text) {
       ctx.fillStyle = "#111827";
-      ctx.font = team ? "600 20px system-ui, sans-serif" : "600 16px system-ui, sans-serif";
+      ctx.font = team ? "600 20px system-ui, sans-serif" : "600 15px system-ui, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       const lines = wrapCanvasText(ctx, text, cellW - 18, 3);
-      const lineGap = team ? 25 : 20;
+      const lineGap = team ? 25 : 19;
       const startY = y + cellH / 2 - ((lines.length - 1) * lineGap) / 2;
       lines.forEach((line, idx) => {
         ctx.fillText(line, x + cellW / 2, startY + idx * lineGap);
@@ -220,8 +224,55 @@ export async function renderCardToJpeg(card, options = {}) {
       ctx.font = "bold 20px system-ui, sans-serif";
       ctx.textAlign = "right";
       ctx.textBaseline = "top";
-      ctx.fillText("✓", x + cellW - 8, y + 5);
+      ctx.fillText("✓", x + cellW - 8, y + 4);
     }
+  }
+
+  const rulesTop = gridBottom + 18;
+  const rulesH = imgHeight - rulesTop - 52;
+  ctx.fillStyle = "#f9fafb";
+  ctx.fillRect(gridLeft, rulesTop, gridWidth, rulesH);
+  ctx.strokeStyle = "#111827";
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(gridLeft, rulesTop, gridWidth, rulesH);
+
+  ctx.fillStyle = "#111827";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  if (team) {
+    ctx.font = "bold 20px system-ui, sans-serif";
+    ctx.fillText("ПРАВИЛА ИГРЫ (3 ПРИЗА)", gridLeft + 18, rulesTop + 14);
+    ctx.font = "500 18px system-ui, sans-serif";
+    ctx.fillText(
+      "1. Зачеркните 2 диагонали (X) и крикните «АЛЛИЛУЙЯ!» — 2 приза.",
+      gridLeft + 18,
+      rulesTop + 48
+    );
+    ctx.fillText(
+      "2. Зачеркните все 25 песен и крикните «МЫ ВЫНЕСЛИ ВСЕХ!» — 1 приз.",
+      gridLeft + 18,
+      rulesTop + 78
+    );
+    ctx.fillText("3. Пустая клетка не засчитывается!", gridLeft + 18, rulesTop + 108);
+  } else {
+    ctx.font = "bold 19px system-ui, sans-serif";
+    ctx.fillText("ПРАВИЛА ИГРЫ · 10 ПРИЗОВ ЗА РАУНД", gridLeft + 18, rulesTop + 12);
+    ctx.font = "500 16px system-ui, sans-serif";
+    ctx.fillText(
+      "1) Столбец A–I (4 песни) → «ДА, ДЕТКА!» [4 приза]   2) Серые D2–F3 (6) → «В ЯБЛОЧКО!» [3 приза]",
+      gridLeft + 18,
+      rulesTop + 42
+    );
+    ctx.fillText(
+      "3) Ряд 1–4 (9 песен) → «БИНГО!» [2 приза]   4) Всё поле (36) → «ЗАЕБИНГО!» [1 приз]",
+      gridLeft + 18,
+      rulesTop + 68
+    );
+    ctx.fillText(
+      "5) Приз забирает крикнувший первым. Пустая клетка не засчитывается!",
+      gridLeft + 18,
+      rulesTop + 94
+    );
   }
 
   const hostLabel = options.hostLabel !== undefined ? options.hostLabel : window.location.host;

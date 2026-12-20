@@ -70,7 +70,7 @@
           <div class="review-cell">
             <div class="review-cell-head">
               <span>{`${coordFor(idx)}`}</span>
-              <span>{cell.is_free ? "FREE" : ""}</span>
+              <span>{cell.already_marked ? "✓" : ""}</span>
             </div>
             <input type="text" bind:value={cell.title} placeholder="Название" />
             <input type="text" class="rv-artist" bind:value={cell.artist} placeholder="Исполнитель" />

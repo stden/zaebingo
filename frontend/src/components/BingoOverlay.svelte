@@ -9,20 +9,36 @@
       <div class="bingo-spark">🎉</div>
       <h2 class="bingo-headline">{`${overlay.phrase}`}</h2>
       <div class="bingo-meta">{`${overlay.meta}`}</div>
+      {#if overlay.extraWins.length > 0}
+        <div class="bingo-extra-wins">
+          {`Также собрано: ${overlay.extraWins.join(", ")}`}
+        </div>
+      {/if}
       <ul class="bingo-songs-list">
         {#each overlay.songs as line (line)}
           <li>{`${line}`}</li>
         {/each}
       </ul>
-      <button
-        type="button"
-        class="btn btn-primary full-w"
-        onclick={() => {
-          store.bingoOverlay = null;
-        }}
-      >
-        Супер! Продолжить игру
-      </button>
+      <div class="bingo-actions">
+        {#if overlay.nextSlotIndex >= 0}
+          <button
+            type="button"
+            class="btn btn-primary full-w"
+            onclick={() => store.claimPrizeForOverlay()}
+          >
+            {`🏆 Отметить приз выданным (осталось ${overlay.remaining})`}
+          </button>
+        {/if}
+        <button
+          type="button"
+          class="btn btn-secondary full-w"
+          onclick={() => {
+            store.bingoOverlay = null;
+          }}
+        >
+          Продолжить игру
+        </button>
+      </div>
     </div>
   </div>
 {/if}

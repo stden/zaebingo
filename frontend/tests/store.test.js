@@ -65,50 +65,74 @@ describe("store.svelte.js", () => {
     expect(store.activeCard.id).toBe(store.game.cards[0].id);
     store.game.activeCardId = prevId;
 
-    // Populate cells for search, unmarked, celebration, undo, reset
+    // Populate cells for search, shared songs, celebration, undo, reset
     const c0 = store.game.cards[0];
-    c0.cells[0] = { artist: "ABBA", title: "SOS", raw: "ABBA — SOS", marked: false, is_free: false };
-    c0.cells[9] = { artist: "Кино", title: "Перемен", raw: "Кино — Перемен", marked: true, is_free: false };
-    c0.cells[18] = { artist: "Жуки", title: "Батарейка", raw: "Жуки — Батарейка", marked: true, is_free: false };
-    c0.cells[27] = { artist: "Ёлка", title: "Прованс", raw: "Ёлка — Прованс", marked: true, is_free: false };
+    c0.cells[0] = { artist: "ABBA", title: "SOS", raw: "ABBA — SOS", marked: false };
+    c0.cells[9] = { artist: "Кино", title: "Перемен", raw: "Кино — Перемен", marked: true };
+    c0.cells[18] = { artist: "Жуки", title: "Батарейка", raw: "Жуки — Батарейка", marked: true };
+    c0.cells[27] = { artist: "Ёлка", title: "Прованс", raw: "Ёлка — Прованс", marked: true };
     const c1 = store.game.cards[1];
-    c1.cells[0] = { artist: "ABBA", title: "SOS", raw: "ABBA — SOS", marked: false, is_free: false };
+    c1.cells[0] = { artist: "ABBA", title: "SOS", raw: "ABBA — SOS", marked: false };
 
     store.searchQuery = "abba";
     expect(store.localMatches.length).toBe(2);
     expect(store.otherTabsHits).toEqual([["Командная 5×5", 1]]);
     expect(store.unmarkedLocal.length).toBe(2);
 
-    // Toggle cell mark -> triggers win + overlay + celebrate
+    // Toggle shared song cell mark -> marks both cards + triggers win overlay + atomic undo
     store.toggleCellMark(c0.id, 0);
     expect(c0.cells[0].marked).toBe(true);
+    expect(c1.cells[0].marked).toBe(true);
+    expect(store.toastText).toContain("Общая песня");
     expect(store.bingoOverlay).not.toBeNull();
+    expect(store.bingoOverlay.phrase).toBe("Да, детка!");
     expect(store.progressHot).toBe(true);
-    expect(store.progressText).toContain("БИНГО");
-    store.bingoOverlay = null;
+    expect(store.progressText).toContain("Да, детка!");
+    store.claimPrizeForOverlay();
+    expect(store.bingoOverlay).toBeNull();
+    expect(store.game.prizeMarks[0]).toBe(true);
+    store.claimPrizeForOverlay(); // null overlay no-op guard
 
-    // Repeated check on same win is skipped; duplicate toggle to same forceState returns early; FREE is ignored
+    // Repeated check on same win is skipped; duplicate toggle returns early; blank cell rejected
     store.toggleCellMark(c0.id, 0, true);
     store.toggleCellMark("missing-card", 0);
-    c0.cells[1].is_free = true;
+    store.toggleCellMark(c0.id, 1); // blank cell
+    expect(c0.cells[1].marked).toBe(false);
+    expect(store.toastText).toContain("Пустая клетка");
+    c0.cells[1].marked = true; // stale mark on empty cell gets cleared
     store.toggleCellMark(c0.id, 1);
+    expect(c0.cells[1].marked).toBe(false);
 
-    // Undo single
+    // Undo atomic shared batch unmarks both c0 and c1
     store.undoLastMark();
     expect(c0.cells[0].marked).toBe(false);
-    expect(store.progressText).toContain("1 до Столбец 1");
+    expect(c1.cells[0].marked).toBe(false);
+    expect(store.progressText).toContain("1 до «Да, детка!»");
     store.undoLastMark(); // empty undoStack no-op
 
-    // Celebrate branch for FREE cell and title-only cell label in overlay
-    c0.cells[1].is_free = true;
-    c0.cells[2] = { artist: "", title: "Solo Song", raw: "Solo Song", marked: true, is_free: false };
-    store.setPattern("row");
-    for (let i = 0; i < 9; i++) c0.cells[i].marked = true;
-    store.game.celebratedKeys = [];
+    // Unmarking a single marked cell only unmarks that cell + celebrates title-only row
+    c0.cells[2] = { artist: "", title: "Solo Song", raw: "Solo Song", marked: true };
+    store.toggleCellMark(c0.id, 2, false);
+    expect(c0.cells[2].marked).toBe(false);
+    c0.cells[2].marked = true;
+
+    for (let i = 0; i < 9; i++) {
+      c0.cells[i] = { artist: "", title: `Track ${i}`, raw: `Track ${i}`, marked: true };
+    }
     c0.cells[3].marked = false;
     store.toggleCellMark(c0.id, 3, true);
-    expect(store.bingoOverlay.songs.some((s) => s.includes("FREE"))).toBe(true);
-    expect(store.bingoOverlay.songs.some((s) => s.includes("Solo Song"))).toBe(true);
+    expect(store.bingoOverlay.songs.some((s) => s.includes("Track 2"))).toBe(true);
+    store.bingoOverlay = null;
+
+    // Prize slots toggle, out-of-range guard, and all-exhausted state
+    store.togglePrizeSlot(-1);
+    store.togglePrizeSlot(99);
+    for (let p = 0; p < 10; p++) {
+      store.game.prizeMarks[p] = true;
+    }
+    expect(store.progressText).toContain("Призы за этот бланк разыграны");
+    store.togglePrizeSlot(0); // unclaim prize -> re-evaluates & re-celebrates if new
+    expect(store.game.prizeMarks[0]).toBe(false);
     store.bingoOverlay = null;
 
     // Undo stack cap > 50 (alternating true/false on cell 0) and batch mark multi-item undo
@@ -117,28 +141,29 @@ describe("store.svelte.js", () => {
     }
     store.undoStack.length = 0;
     store.applyBatchMark([]);
-    c0.cells[5].marked = false;
-    c1.cells[5] = { artist: "X", title: "Y", raw: "Y", marked: false, is_free: false };
+    c0.cells[5] = { artist: "X", title: "Y", raw: "Y", marked: false };
+    c1.cells[5] = { artist: "X", title: "Y", raw: "Y", marked: false };
     store.applyBatchMark([
       { cardId: c0.id, cellIndex: 5 },
       { cardId: c0.id, cellIndex: 5 }, // duplicate
-      { cardId: c0.id, cellIndex: 1 }, // free skip
+      { cardId: c0.id, cellIndex: 10 }, // blank cell skip
       { cardId: c1.id, cellIndex: 5 },
     ]);
     expect(store.toastText).toContain("Отмечено");
     store.undoLastMark(); // multi-item undo (>1 entries)
     for (let k = 0; k < 52; k++) {
-      c0.cells[12].marked = false;
+      c0.cells[12] = { artist: "A", title: "Z", raw: "A — Z", marked: false };
       store.applyBatchMark([{ cardId: c0.id, cellIndex: 12 }]);
     }
     store.undoLastMark(); // single-item batch undo after >50 cap
 
-    // Reset all cards: confirm false vs true
+    // Reset all cards: confirm false vs true (resets marks & all 13 prizes)
     window.confirm = vi.fn(() => false);
     store.resetAllCardsMarks();
     window.confirm = vi.fn(() => true);
     store.resetAllCardsMarks();
     expect(c0.cells[5].marked).toBe(false);
+    expect(store.prizeLedger.totalRemaining).toBe(13);
 
     // Toast timer fires
     store.showToast("Hi", 100);
@@ -150,9 +175,9 @@ describe("store.svelte.js", () => {
     expect(store.game.cards.length).toBe(3);
     store.selectCard(c0.id);
     store.openCellEditor(c0.id, 4);
-    store.saveCellEdit("Track", "", true, false);
+    store.saveCellEdit("Track", "", true);
     store.openCellEditor(c0.id, 6);
-    store.saveCellEdit("Track", "Art", false, false);
+    store.saveCellEdit("Track", "Art", false);
 
     // Demo, meta, bulk, clear marks, import JSON, delete card
     store.openModal("card-settings");
@@ -202,15 +227,12 @@ describe("store.svelte.js", () => {
     store.setAutoMark(true);
     store.setAutoInterval("invalid");
     store.setAutoInterval("15");
-    store.setPattern("full");
     store.selectCard(store.game.cards[0].id);
 
-    // Team goal preserves game.pattern for non-full vs full
+    // Team card preserves simultaneous cross + full
     const teamCard = createCard("Team", 5, 5);
     store.game.cards.push(teamCard);
     store.selectCard(teamCard.id);
-    store.setPattern("cross");
-    store.setPattern("full");
 
     // Hash init & fetch config success / failure
     globalThis.fetch = vi.fn().mockResolvedValueOnce({
@@ -362,10 +384,14 @@ describe("store.svelte.js", () => {
     // PostgreSQL loadPresetDeck & syncDeckToServer
     globalThis.fetch = vi.fn().mockResolvedValueOnce({
       ok: true,
-      json: async () => ({ cards: [{ name: "DB", rows: 4, cols: 9, songs: ["ABBA — SOS"] }] }),
+      json: async () => ({
+        cards: [{ name: "DB", rows: 4, cols: 9, songs: ["ABBA — SOS"] }],
+        prize_marks: [true, false],
+      }),
     });
     await store.loadPresetDeck();
     expect(store.game.cards[0].name).toBe("DB");
+    expect(store.game.prizeMarks[0]).toBe(true);
 
     globalThis.fetch = vi.fn().mockResolvedValueOnce({
       ok: true,
@@ -507,7 +533,7 @@ describe("store.svelte.js", () => {
     await store.openTrackDrawer({ artist: "OnlyArtist" });
 
     store.togglePreview("https://p.m4a");
-    store.game.cards[0].cells[0] = { artist: "ABBA", title: "SOS", raw: "ABBA — SOS", marked: false, is_free: false };
+    store.game.cards[0].cells[0] = { artist: "ABBA", title: "SOS", raw: "ABBA — SOS", marked: false };
     store.game.library.push(
       { artist: "ABBA", title: "SOS", favorite: false },
       { artist: "NoMatch", title: "Track", favorite: false },
@@ -545,7 +571,7 @@ describe("store.svelte.js", () => {
     await store.recognizeAudioFile(audioFile);
 
     // Audio Listen + Auto Shazam + visibility + pagehide
-    store.game.cards[0].cells[0] = { artist: "ABBA", title: "SOS", raw: "ABBA — SOS", marked: false, is_free: false };
+    store.game.cards[0].cells[0] = { artist: "ABBA", title: "SOS", raw: "ABBA — SOS", marked: false };
     store.selectCard(store.game.cards[0].id);
 
     rec.recordSample.mockImplementation(async ({ onLevel, onTick }) => {
@@ -581,7 +607,7 @@ describe("store.svelte.js", () => {
     expect(store.toastText).toContain("Найдено:");
 
     const other = createCard("Другая", 4, 9);
-    other.cells[0] = { artist: "A-ha", title: "Take On Me", raw: "A-ha — Take On Me", marked: false, is_free: false };
+    other.cells[0] = { artist: "A-ha", title: "Take On Me", raw: "A-ha — Take On Me", marked: false };
     store.game.cards.push(other);
     globalThis.fetch = vi.fn().mockResolvedValueOnce({
       ok: true,

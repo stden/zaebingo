@@ -29,16 +29,15 @@
       return {
         idx,
         coord: cellCoord(row, col),
-        empty: !cell.title && !cell.artist && !cell.is_free,
+        empty: !cell.title && !cell.artist,
         officialZone: zoneSet.has(idx),
-        isFree: cell.is_free,
-        marked: !cell.is_free && cell.marked,
+        marked: Boolean(cell.title || cell.artist) && cell.marked,
         winning,
         hot: !winning && res.hotCells.has(idx),
         isMatch,
         isShazam: shazamIds.has(idx),
         dimmed: hasSearch && !isMatch,
-        titleText: cell.is_free ? "FREE" : cell.title || "пусто",
+        titleText: cell.title || "пусто",
         artistText: cell.artist,
       };
     });
@@ -66,7 +65,6 @@
           {
             empty: item.empty,
             "official-zone": item.officialZone,
-            free: item.isFree,
             marked: item.marked,
             winning: item.winning,
             hot: item.hot,

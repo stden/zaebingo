@@ -19,30 +19,74 @@ const MAX_CARDS: usize = 16;
 const MIN_DIM: usize = 2;
 const MAX_DIM: usize = 9;
 const MAX_SONG_LEN: usize = 150;
+const PRIZE_COUNT: usize = 13;
+
+struct PrizeRuleSpec {
+    id: &'static str,
+    label: &'static str,
+    cry: &'static str,
+    slot_start: usize,
+    slot_count: usize,
+}
+
+const PERSONAL_PRIZE_SPECS: [PrizeRuleSpec; 4] = [
+    PrizeRuleSpec {
+        id: "column",
+        label: "Столбец",
+        cry: "Да, детка!",
+        slot_start: 0,
+        slot_count: 4,
+    },
+    PrizeRuleSpec {
+        id: "center",
+        label: "Центр D2–F3",
+        cry: "В яблочко!",
+        slot_start: 4,
+        slot_count: 3,
+    },
+    PrizeRuleSpec {
+        id: "row",
+        label: "Ряд",
+        cry: "Бинго!",
+        slot_start: 7,
+        slot_count: 2,
+    },
+    PrizeRuleSpec {
+        id: "full",
+        label: "Всё поле",
+        cry: "Заебинго!",
+        slot_start: 9,
+        slot_count: 1,
+    },
+];
+
+const TEAM_PRIZE_SPECS: [PrizeRuleSpec; 2] = [
+    PrizeRuleSpec {
+        id: "cross",
+        label: "Обе диагонали (X)",
+        cry: "Аллилуйя!",
+        slot_start: 10,
+        slot_count: 2,
+    },
+    PrizeRuleSpec {
+        id: "full",
+        label: "Всё поле",
+        cry: "Мы вынесли всех!",
+        slot_start: 12,
+        slot_count: 1,
+    },
+];
 
 pub fn build_rules_text(base_url: &str) -> String {
     let base = base_url.trim_end_matches('/');
     format!(
-        "«Музыкальное ЗаеБинго» — музыкальная игра-шоу с бумажными карточками песен.\n\
-        • Как играть: вместо чисел на карточке написаны песни (личная карточка 4×9 и командная 5×5). Ведущий/диджей ставит отрывки хитов в случайном порядке — услышали свой трек, отмечайте клетку. Shazam разрешён.\n\
-        • Официальные комбинации (4×9 личная, 10 призов): 1) Столбец — «Да, детка!» (4), 2) Центр D2–F3 — «В яблочко!» (3), 3) Ряд — «Бинго!» (2), 4) Всё поле — «Заебинго!» (1).\n\
-        • Официальные комбинации (5×5 командная, 3 приза): 1) Обе диагонали (X) — «Аллилуйя!» (2), 2) Всё поле — «Мы вынесли всех!» (1).\n\
+        "«Музыкальное ЗаеБинго» — музыкальная игра-шоу с личными (4×9) и командными (5×5) бланками песен.\n\
+        • Одновременные цели: в каждом раунде все комбинации бланка участвуют сразу, пока в них есть неразыгранные призы (всего 13 призов: 10 на личных и 3 на командных). Побеждает первый, кто громко крикнул нужную фразу.\n\
+        • Пустая клетка никогда не засчитывается (бонусных FREE-клеток нет). Повторяющиеся («общие») песни отмечаются на всех ваших карточках сразу.\n\
+        • Личная карточка 4×9 (10 призов): Столбец A–I (4 песни) → «Да, детка!» (4); Центр D2–F3 (6 серых клеток) → «В яблочко!» (3); Ряд 1–4 (9 песен) → «Бинго!» (2); Всё поле (36 песен) → «Заебинго!» (1).\n\
+        • Командная карточка 5×5 (3 приза; ряды и столбцы приза не дают): Обе диагонали X (9 серых клеток) → «Аллилуйя!» (2); Всё поле (25 песен) → «Мы вынесли всех!» (1).\n\
         • Подключение MCP: {base}/mcp (инструменты import_cards, check_cards, get_rules, search_shazam, get_lyrics)."
     )
-}
-
-fn normalize_official_goal(rows: usize, cols: usize, goal_raw: Option<&str>) -> String {
-    let raw = goal_raw.unwrap_or("");
-    if rows == 5 && cols == 5 {
-        return match raw {
-            "full" | "all" => raw.to_string(),
-            _ => "cross".to_string(),
-        };
-    }
-    match raw {
-        "column" | "center" | "row" | "cross" | "full" | "all" => raw.to_string(),
-        _ => "column".to_string(),
-    }
 }
 
 fn clean_card_name(obj: &serde_json::Map<String, Value>) -> String {
@@ -115,16 +159,12 @@ pub fn encode_cards_hash_url(
             songs.push(String::new());
         }
 
-        let goal = normalize_official_goal(rows, cols, obj.get("goal").and_then(|v| v.as_str()));
-
         normalized.push(json!({
             "name": name,
             "rows": rows,
             "cols": cols,
             "songs": songs,
             "marks": vec![false; size],
-            "goal": goal,
-            "pattern": [],
         }));
     }
 
@@ -156,20 +196,19 @@ fn normalize_match_text(raw: &str) -> String {
         .join(" ")
 }
 
-fn is_free_label(raw: &str) -> bool {
-    matches!(
-        raw.trim().to_lowercase().as_str(),
-        "free" | "свободно" | "бонус" | "star" | "пусто"
-    )
+fn cell_coord_label(idx: usize, cols: usize) -> String {
+    let col = (b'A' + (idx % cols) as u8) as char;
+    let row = idx / cols + 1;
+    format!("{}{}", col, row)
 }
 
-fn eval_goal_sets(rows: usize, cols: usize, goal: &str) -> Vec<(String, Vec<usize>)> {
-    match goal {
-        "row" => (0..rows)
-            .map(|r| {
+fn eval_rule_lines(rows: usize, cols: usize, rule_id: &str) -> Vec<(String, Vec<usize>)> {
+    match rule_id {
+        "column" => (0..cols)
+            .map(|c| {
                 (
-                    format!("Ряд {}", r + 1),
-                    (0..cols).map(|c| r * cols + c).collect(),
+                    format!("Столбец {}", (b'A' + c as u8) as char),
+                    (0..rows).map(|r| r * cols + c).collect(),
                 )
             })
             .collect(),
@@ -190,29 +229,25 @@ fn eval_goal_sets(rows: usize, cols: usize, goal: &str) -> Vec<(String, Vec<usiz
                 Vec::new()
             }
         }
-        "cross" => {
-            if rows == cols {
-                let indices: Vec<usize> = (0..rows * cols)
-                    .filter(|&i| {
-                        let r = i / cols;
-                        let c = i % cols;
-                        r == c || r + c == cols - 1
-                    })
-                    .collect();
-                vec![("Обе диагонали (Аллилуйя!)".to_string(), indices)]
-            } else {
-                Vec::new()
-            }
-        }
-        "all" | "full" => vec![("Всё поле".to_string(), (0..rows * cols).collect())],
-        _ => (0..cols)
-            .map(|c| {
+        "row" => (0..rows)
+            .map(|r| {
                 (
-                    format!("Столбец {}", c + 1),
-                    (0..rows).map(|r| r * cols + c).collect(),
+                    format!("Ряд {}", r + 1),
+                    (0..cols).map(|c| r * cols + c).collect(),
                 )
             })
             .collect(),
+        "cross" => vec![(
+            "Обе диагонали (X)".to_string(),
+            (0..rows * cols)
+                .filter(|&i| {
+                    let r = i / cols;
+                    let c = i % cols;
+                    r == c || r + c == cols - 1
+                })
+                .collect(),
+        )],
+        _ => vec![("Всё поле".to_string(), (0..rows * cols).collect())],
     }
 }
 
@@ -222,7 +257,6 @@ struct ParsedCheckCard {
     cols: usize,
     songs: Vec<String>,
     marks: Vec<bool>,
-    goal: String,
 }
 
 fn parse_card_for_check(idx: usize, item: &Value) -> Result<ParsedCheckCard, String> {
@@ -300,7 +334,7 @@ fn parse_card_for_check(idx: usize, item: &Value) -> Result<ParsedCheckCard, Str
     };
 
     let size = rows * cols;
-    let mut marks: Vec<bool> = songs.iter().map(|s| is_free_label(s)).collect();
+    let mut marks = vec![false; size];
     if let Some(marked_arr) = obj.get("marked").and_then(|v| v.as_array()) {
         for val in marked_arr {
             if let Some(pos) = val.as_u64() {
@@ -319,16 +353,25 @@ fn parse_card_for_check(idx: usize, item: &Value) -> Result<ParsedCheckCard, Str
         }
     }
 
-    let goal = normalize_official_goal(rows, cols, obj.get("goal").and_then(|v| v.as_str()));
-
     Ok(ParsedCheckCard {
         name,
         rows,
         cols,
         songs,
         marks,
-        goal,
     })
+}
+
+fn missing_cells_json(card: &ParsedCheckCard, idxs: &[usize]) -> Vec<Value> {
+    idxs.iter()
+        .map(|&i| {
+            json!({
+                "position": i + 1,
+                "coord": cell_coord_label(i, card.cols),
+                "song": card.songs[i],
+            })
+        })
+        .collect()
 }
 
 pub fn check_cards_logic(args: &Value) -> Result<Value, String> {
@@ -347,6 +390,15 @@ pub fn check_cards_logic(args: &Value) -> Result<Value, String> {
         parsed.push(parse_card_for_check(idx, item)?);
     }
 
+    let mut prize_marks = [false; PRIZE_COUNT];
+    if let Some(arr) = args.get("prize_marks").and_then(|v| v.as_array()) {
+        for (i, val) in arr.iter().take(PRIZE_COUNT).enumerate() {
+            if val.as_bool() == Some(true) {
+                prize_marks[i] = true;
+            }
+        }
+    }
+
     let q_norm = args
         .get("query")
         .and_then(|v| v.as_str())
@@ -359,13 +411,11 @@ pub fn check_cards_logic(args: &Value) -> Result<Value, String> {
     for (card_idx, card) in parsed.iter().enumerate() {
         if !q_norm.is_empty() {
             for (pos, song) in card.songs.iter().enumerate() {
-                if !song.is_empty()
-                    && !is_free_label(song)
-                    && normalize_match_text(song).contains(&q_norm)
-                {
+                if !song.is_empty() && normalize_match_text(song).contains(&q_norm) {
                     matches.push(json!({
                         "card": card_idx + 1,
                         "position": pos + 1,
+                        "coord": cell_coord_label(pos, card.cols),
                         "song": song,
                         "marked": card.marks[pos],
                     }));
@@ -373,49 +423,116 @@ pub fn check_cards_logic(args: &Value) -> Result<Value, String> {
             }
         }
 
-        let sets = eval_goal_sets(card.rows, card.cols, &card.goal);
-        let mut completed = 0usize;
-        let mut best_name: Option<String> = None;
-        let mut best_missing: Vec<usize> = Vec::new();
+        let specs: &[PrizeRuleSpec] = if card.rows == 5 && card.cols == 5 {
+            &TEAM_PRIZE_SPECS
+        } else {
+            &PERSONAL_PRIZE_SPECS
+        };
 
-        for (label, idxs) in &sets {
-            let missing: Vec<usize> = idxs.iter().copied().filter(|&i| !card.marks[i]).collect();
-            if missing.is_empty() {
-                completed += 1;
+        let mut won = false;
+        let mut active_cries: Vec<&'static str> = Vec::new();
+        let mut by_rule = Vec::with_capacity(specs.len());
+        let mut best_active_key: Option<(usize, usize)> = None;
+        let mut best_active_label: Option<String> = None;
+        let mut best_active_missing: Vec<usize> = Vec::new();
+
+        for spec in specs {
+            let lines = eval_rule_lines(card.rows, card.cols, spec.id);
+            if lines.is_empty() {
+                continue;
             }
-            let replace = match &best_name {
-                None => true,
-                Some(_) => missing.len() < best_missing.len(),
-            };
-            if replace {
-                best_name = Some(label.clone());
-                best_missing = missing;
+
+            let claimed = prize_marks[spec.slot_start..spec.slot_start + spec.slot_count]
+                .iter()
+                .filter(|&&b| b)
+                .count();
+            let remaining = spec.slot_count - claimed;
+            let exhausted = remaining == 0;
+
+            let mut completed = 0usize;
+            let mut best_rule_key: Option<(usize, usize)> = None;
+            let mut best_rule_label = String::new();
+            let mut best_rule_missing: Vec<usize> = Vec::new();
+
+            for (label, idxs) in &lines {
+                let missing: Vec<usize> = idxs
+                    .iter()
+                    .copied()
+                    .filter(|&i| card.songs[i].trim().is_empty() || !card.marks[i])
+                    .collect();
+                let blanks = missing
+                    .iter()
+                    .filter(|&&i| card.songs[i].trim().is_empty())
+                    .count();
+                if missing.is_empty() {
+                    completed += 1;
+                }
+                let key = (missing.len(), blanks);
+                if best_rule_key.is_none_or(|k| key < k) {
+                    best_rule_key = Some(key);
+                    best_rule_label = label.clone();
+                    best_rule_missing = missing.clone();
+                }
+                if !exhausted && best_active_key.is_none_or(|k| key < k) {
+                    best_active_key = Some(key);
+                    best_active_label = Some(format!("{} («{}»)", label, spec.cry));
+                    best_active_missing = missing;
+                }
             }
+
+            if !exhausted && completed >= 1 {
+                won = true;
+                active_cries.push(spec.cry);
+            }
+
+            by_rule.push(json!({
+                "rule": spec.id,
+                "label": spec.label,
+                "cry": spec.cry,
+                "prizes_total": spec.slot_count,
+                "prizes_remaining": remaining,
+                "exhausted": exhausted,
+                "completed": completed,
+                "nearest": best_rule_label,
+                "missing_count": best_rule_missing.len(),
+                "missing": missing_cells_json(card, &best_rule_missing),
+            }));
         }
-
-        let won = !sets.is_empty() && completed >= 1;
-        let missing_json: Vec<Value> = best_missing
-            .iter()
-            .map(|&i| {
-                json!({
-                    "position": i + 1,
-                    "song": card.songs[i],
-                })
-            })
-            .collect();
 
         progress.push(json!({
             "card": card_idx + 1,
             "name": card.name,
             "won": won,
-            "nearest": best_name,
-            "missing": missing_json,
+            "active_cries": active_cries,
+            "nearest": best_active_label,
+            "missing": missing_cells_json(card, &best_active_missing),
+            "by_rule": by_rule,
         }));
     }
+
+    let prizes: Vec<Value> = PERSONAL_PRIZE_SPECS
+        .iter()
+        .chain(TEAM_PRIZE_SPECS.iter())
+        .map(|spec| {
+            let claimed = prize_marks[spec.slot_start..spec.slot_start + spec.slot_count]
+                .iter()
+                .filter(|&&b| b)
+                .count();
+            json!({
+                "rule": spec.id,
+                "label": spec.label,
+                "cry": spec.cry,
+                "total": spec.slot_count,
+                "claimed": claimed,
+                "remaining": spec.slot_count - claimed,
+            })
+        })
+        .collect();
 
     Ok(json!({
         "matches": matches,
         "progress": progress,
+        "prizes": prizes,
     }))
 }
 
@@ -437,8 +554,7 @@ fn tools_schema() -> Value {
                                 "name": { "type": "string" },
                                 "rows": { "type": "integer", "minimum": 2, "maximum": 9 },
                                 "cols": { "type": "integer", "minimum": 2, "maximum": 9 },
-                                "songs": { "type": "array", "items": { "type": "string" } },
-                                "goal": { "type": "string", "enum": ["column", "center", "row", "cross", "full"] }
+                                "songs": { "type": "array", "items": { "type": "string" } }
                             },
                             "required": ["name", "rows", "cols", "songs"]
                         }
@@ -449,7 +565,7 @@ fn tools_schema() -> Value {
         },
         {
             "name": "check_cards",
-            "description": "Ищет песню по карточкам и вычисляет ближайшую официальную комбинацию ЗаеБинго (4×9: column, center, row, full; командная 5×5: cross — «Аллилуйя!» и full — «Мы вынесли всех!»).",
+            "description": "Ищет песню по карточкам и одновременно оценивает все официальные комбинации ЗаеБинго с учётом уже разыгранных призов (4×9: столбец «Да, детка!», центр D2–F3 «В яблочко!», ряд «Бинго!», всё поле «Заебинго!»; 5×5: диагонали X «Аллилуйя!», всё поле «Мы вынесли всех!»).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -459,7 +575,12 @@ fn tools_schema() -> Value {
                         "maxItems": 16,
                         "items": { "type": "object" }
                     },
-                    "query": { "type": "string" }
+                    "query": { "type": "string" },
+                    "prize_marks": {
+                        "type": "array",
+                        "maxItems": 13,
+                        "items": { "type": "boolean" }
+                    }
                 },
                 "required": ["cards"]
             }
@@ -711,36 +832,13 @@ mod tests {
                     "name": "Личная",
                     "rows": 4,
                     "cols": 9,
-                    "songs": ["ABBA - Dancing Queen", "Кино - Группа крови", "FREE"],
-                    "goal": "center"
+                    "songs": ["ABBA - Dancing Queen", "Кино - Группа крови", "Жуки - Батарейка"]
                 },
                 {
                     "name": "Командная",
                     "rows": 5,
                     "cols": 5,
-                    "songs": ["Song 1"],
-                    "goal": "unknown_goal"
-                },
-                {
-                    "name": "Запасная",
-                    "rows": 4,
-                    "cols": 9,
-                    "songs": ["Song 2"],
-                    "goal": "unknown_goal"
-                },
-                {
-                    "name": "Командная Всё",
-                    "rows": 5,
-                    "cols": 5,
-                    "songs": ["Song 3"],
-                    "goal": "full"
-                },
-                {
-                    "name": "Прямоуг 5x4",
-                    "rows": 5,
-                    "cols": 4,
-                    "songs": ["Song 4"],
-                    "goal": "unknown_goal"
+                    "songs": ["Song 1"]
                 }
             ]),
             "https://example.com/",
@@ -748,11 +846,7 @@ mod tests {
         .unwrap();
         assert!(url.starts_with("https://example.com/#cards="));
         assert_eq!(norm[0]["songs"].as_array().unwrap().len(), 36);
-        assert_eq!(norm[0]["goal"], "center");
-        assert_eq!(norm[1]["goal"], "cross");
-        assert_eq!(norm[2]["goal"], "column");
-        assert_eq!(norm[3]["goal"], "full");
-        assert_eq!(norm[4]["goal"], "column");
+        assert_eq!(norm[1]["songs"].as_array().unwrap().len(), 25);
 
         let b64 = url.strip_prefix("https://example.com/#cards=").unwrap();
         let gz = URL_SAFE_NO_PAD.decode(b64).unwrap();
@@ -764,7 +858,7 @@ mod tests {
     }
 
     #[test]
-    fn test_check_cards_official_goals_and_validations() {
+    fn test_check_cards_simultaneous_rules_and_prizes() {
         assert!(check_cards_logic(&json!({})).is_err());
         assert!(check_cards_logic(&json!({ "cards": [] })).is_err());
         assert!(check_cards_logic(&json!({ "cards": vec![json!({}); 17] })).is_err());
@@ -804,97 +898,130 @@ mod tests {
         assert!(check_cards_logic(&json!({ "cards": [{ "name": "TooMany", "rows": 2, "cols": 2, "songs": ["1","2","3","4","5"] }] })).is_err());
         assert!(check_cards_logic(&json!({ "cards": [{ "name": "LongS", "rows": 2, "cols": 2, "songs": ["y".repeat(151)] }] })).is_err());
 
-        let res = check_cards_logic(&json!({
+        // Blank cell does not count even if marked; column B on 2x2 has blank at pos 4!
+        let blank_res = check_cards_logic(&json!({
             "query": "ёлка!",
             "cards": [
                 {
-                    "name": "Столбец",
+                    "name": "С пустой клеткой",
                     "grid": [
                         ["Ёлка — Прованс", "ABBA - Dancing Queen"],
-                        ["Кино - Группа крови", "Свободно"]
+                        ["Кино - Группа крови", ""]
                     ],
-                    "marked": [2, 99, "skip"],
-                    "goal": "column"
-                },
-                {
-                    "name": "Список",
-                    "rows": 5,
-                    "cols": 5,
-                    "songs": ["Жуки — Батарейка"],
-                    "marks": [true, false]
+                    "marked": [1, 3, 4, 99, "skip"]
                 }
             ]
         }))
         .unwrap();
-        assert_eq!(res["matches"].as_array().unwrap().len(), 1);
-        assert_eq!(res["matches"][0]["position"], 1);
-        assert_eq!(res["matches"][0]["marked"], false);
-        assert_eq!(res["progress"][0]["won"], true);
-        assert_eq!(res["progress"][1]["won"], false);
-
-        assert_eq!(eval_goal_sets(4, 9, "column").len(), 9);
+        assert_eq!(blank_res["matches"].as_array().unwrap().len(), 1);
+        assert_eq!(blank_res["matches"][0]["coord"], "A1");
+        assert_eq!(blank_res["matches"][0]["marked"], true);
+        // Column A (A1+A2) is completed -> won! B2 is blank so Row 2 does NOT win even though pos 4 was marked.
+        assert_eq!(blank_res["progress"][0]["won"], true);
         assert_eq!(
-            eval_goal_sets(4, 9, "center")[0].1,
+            blank_res["progress"][0]["active_cries"],
+            json!(["Да, детка!"])
+        );
+
+        // Search skips empty cell & records unmarked hit, prefers rule with fewer blank missing cells
+        let personal_songs: Vec<String> = (1..=36).map(|n| format!("Track {n}")).collect();
+        let personal_res = check_cards_logic(&json!({
+            "query": "track 2",
+            "prize_marks": [true, true, true, true, false, false, false, false, false, false, false, false, false],
+            "cards": [
+                {
+                    "name": "Личная 4x9",
+                    "rows": 4,
+                    "cols": 9,
+                    "songs": personal_songs,
+                    // Complete column A (1,10,19,28) AND center D2-F3 (13,14,15,22,23,24)
+                    "marked": [1, 10, 19, 28, 13, 14, 15, 22, 23, 24]
+                }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(personal_res["matches"][0]["marked"], false);
+        assert_eq!(personal_res["prizes"][0]["remaining"], 0);
+        // Column prizes exhausted -> active_cries only reports "В яблочко!" (not "Да, детка!")
+        assert_eq!(
+            personal_res["progress"][0]["active_cries"],
+            json!(["В яблочко!"])
+        );
+        assert_eq!(personal_res["progress"][0]["by_rule"][0]["exhausted"], true);
+
+        // Team 5x5 simultaneous cross + all prizes exhausted scenario
+        let team_res = check_cards_logic(&json!({
+            "prize_marks": [false, false, false, false, false, false, false, false, false, false, true, true, true],
+            "cards": [
+                {
+                    "name": "Командная 5x5",
+                    "rows": 5,
+                    "cols": 5,
+                    "songs": (1..=25).map(|n| format!("Song {n}")).collect::<Vec<_>>(),
+                    "marks": (0..25).map(|i| [0, 4, 6, 8, 12, 16, 18, 20, 24].contains(&i)).collect::<Vec<_>>()
+                }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(team_res["progress"][0]["won"], false);
+        assert_eq!(team_res["progress"][0]["nearest"], Value::Null);
+        assert_eq!(team_res["progress"][0]["by_rule"][0]["completed"], 1);
+        assert_eq!(team_res["progress"][0]["by_rule"][0]["exhausted"], true);
+
+        // Team 5x5 active win + lines helper coverage
+        assert_eq!(eval_rule_lines(4, 9, "column").len(), 9);
+        assert_eq!(
+            eval_rule_lines(4, 9, "center")[0].1,
             vec![12, 13, 14, 21, 22, 23]
         );
-        assert!(eval_goal_sets(2, 2, "center").is_empty());
-        assert!(eval_goal_sets(3, 5, "center").is_empty());
-        assert_eq!(eval_goal_sets(4, 9, "row").len(), 4);
-        let cross = eval_goal_sets(5, 5, "cross");
-        assert_eq!(cross.len(), 1);
-        assert_eq!(cross[0].1, vec![0, 4, 6, 8, 12, 16, 18, 20, 24]);
-        assert!(eval_goal_sets(4, 9, "cross").is_empty());
-        assert_eq!(eval_goal_sets(4, 9, "full")[0].1.len(), 36);
+        assert!(eval_rule_lines(2, 2, "center").is_empty());
+        assert!(eval_rule_lines(3, 5, "center").is_empty());
+        assert_eq!(eval_rule_lines(4, 9, "row").len(), 4);
+        assert_eq!(
+            eval_rule_lines(5, 5, "cross")[0].1,
+            vec![0, 4, 6, 8, 12, 16, 18, 20, 24]
+        );
+        assert_eq!(eval_rule_lines(4, 9, "full")[0].1.len(), 36);
 
-        let team_cross_win = check_cards_logic(&json!({
+        let team_active = check_cards_logic(&json!({
+            "prize_marks": ["skip"],
             "cards": [
                 {
                     "name": "Командная",
                     "rows": 5,
                     "cols": 5,
-                    "songs": (1..=25).map(|n| format!("Song {n}")).collect::<Vec<_>>(),
-                    "marked": [1, 5, 7, 9, 13, 17, 19, 21, 25],
-                    "goal": "cross"
+                    "songs": (1..=25).map(|n| format!("T {n}")).collect::<Vec<_>>(),
+                    "marked": [1, 5, 7, 9, 13, 17, 19, 21, 25]
                 },
                 {
-                    "name": "Командная Всё",
+                    "name": "Прямоуг 5x4",
                     "rows": 5,
-                    "cols": 5,
-                    "songs": (1..=25).map(|n| format!("Track {n}")).collect::<Vec<_>>(),
-                    "marked": [1],
-                    "goal": "full"
+                    "cols": 4,
+                    "songs": ["Track Sparse"],
+                    "marked": [1]
                 }
             ]
         }))
         .unwrap();
-        assert_eq!(team_cross_win["progress"][0]["won"], true);
+        assert_eq!(team_active["progress"][0]["won"], true);
         assert_eq!(
-            team_cross_win["progress"][0]["nearest"],
-            "Обе диагонали (Аллилуйя!)"
+            team_active["progress"][0]["active_cries"],
+            json!(["Аллилуйя!"])
         );
-        assert_eq!(team_cross_win["progress"][1]["won"], false);
-        assert_eq!(team_cross_win["progress"][1]["nearest"], "Всё поле");
-
-        let empty_center = check_cards_logic(&json!({
-            "cards": [{
-                "name": "Маленькая",
-                "rows": 2,
-                "cols": 3,
-                "songs": ["A", "B", "C", "D", "E", "F"],
-                "goal": "center"
-            }]
-        }))
-        .unwrap();
-        assert_eq!(empty_center["progress"][0]["won"], false);
-        assert_eq!(empty_center["progress"][0]["nearest"], Value::Null);
+        assert_eq!(
+            team_active["progress"][0]["nearest"],
+            "Обе диагонали (X) («Аллилуйя!»)"
+        );
+        assert_eq!(team_active["progress"][1]["won"], false);
     }
 
     #[test]
     fn test_rules_and_tools_schema() {
         let rules = build_rules_text("https://example.com/");
         assert!(rules.contains("Да, детка!"));
-        assert!(rules.contains("Обе диагонали (X)"));
+        assert!(rules.contains("Обе диагонали X"));
         assert!(rules.contains("Аллилуйя!"));
+        assert!(rules.contains("Пустая клетка никогда не засчитывается"));
         assert!(rules.contains("https://example.com/mcp"));
         assert_eq!(tools_schema().as_array().unwrap().len(), 5);
     }

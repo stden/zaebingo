@@ -3,7 +3,7 @@
  * Shazam library, favorites, settings, and PIN.
  */
 
-import { normalizePatternForCard } from "./bingo.js";
+import { PRIZE_COUNT, cellHasSong, normalizePrizeMarks } from "./bingo.js";
 
 const STORAGE_KEY = "zaebingo_state_v1";
 const PIN_KEY = "zaebingo_pin_v1";
@@ -47,32 +47,31 @@ export const DEMO_SONGS = [
   ["Depeche Mode", "Enjoy the Silence"],
 ];
 
-export function createEmptyCell(isFree = false) {
+export function createEmptyCell() {
   return {
     artist: "",
-    title: isFree ? "FREE" : "",
-    raw: isFree ? "FREE" : "",
-    marked: isFree,
-    is_free: isFree,
+    title: "",
+    raw: "",
+    marked: false,
   };
 }
 
-export function createCard(name, rows = 4, cols = 9, cells = null, goal = null) {
+export function createCard(name, rows = 4, cols = 9, cells = null) {
   const total = rows * cols;
   const list = [];
   for (let i = 0; i < total; i++) {
     if (cells && cells[i]) {
       const c = cells[i];
-      const isFree = Boolean(c.is_free);
-      list.push({
+      const normalizedCell = {
         artist: String(c.artist || "").trim(),
-        title: String(c.title || (isFree ? "FREE" : "")).trim(),
+        title: String(c.title || "").trim(),
         raw: String(c.raw || "").trim(),
-        marked: Boolean(c.marked || c.already_marked || isFree),
-        is_free: isFree,
-      });
+        marked: false,
+      };
+      normalizedCell.marked = cellHasSong(normalizedCell) && Boolean(c.marked || c.already_marked);
+      list.push(normalizedCell);
     } else {
-      list.push(createEmptyCell(false));
+      list.push(createEmptyCell());
     }
   }
   return {
@@ -80,7 +79,6 @@ export function createCard(name, rows = 4, cols = 9, cells = null, goal = null) 
     name,
     rows,
     cols,
-    goal: normalizePatternForCard({ rows, cols }, goal),
     cells: list,
   };
 }
@@ -94,7 +92,6 @@ export function buildDemoCells(rows = 4, cols = 9) {
       title,
       raw: `${artist} — ${title}`,
       marked: false,
-      is_free: false,
     };
   });
 }
@@ -102,11 +99,8 @@ export function buildDemoCells(rows = 4, cols = 9) {
 function defaultState() {
   return {
     activeCardId: null,
-    cards: [
-      createCard("Личная 4×9", 4, 9, null, "column"),
-      createCard("Командная 5×5", 5, 5, null, "cross"),
-    ],
-    pattern: "column",
+    cards: [createCard("Личная 4×9", 4, 9), createCard("Командная 5×5", 5, 5)],
+    prizeMarks: new Array(PRIZE_COUNT).fill(false),
     autoMark: false,
     autoIntervalSec: 12,
     library: [],
@@ -129,16 +123,17 @@ export function loadState() {
       return s;
     }
     const cards = parsed.cards.map((c) => {
-      const card = {
-        ...c,
-        goal: normalizePatternForCard(c, c.goal || parsed.pattern),
-      };
-      return card;
+      const rows = Math.max(2, Math.min(9, parseInt(c.rows, 10) || 4));
+      const cols = Math.max(2, Math.min(9, parseInt(c.cols, 10) || 9));
+      const rebuilt = createCard(String(c.name || "Карточка"), rows, cols, c.cells);
+      rebuilt.id = String(c.id || rebuilt.id);
+      return rebuilt;
     });
     const s = {
       ...defaultState(),
       ...parsed,
       cards,
+      prizeMarks: normalizePrizeMarks(parsed.prizeMarks),
       library: Array.isArray(parsed.library) ? parsed.library : [],
       celebratedKeys: Array.isArray(parsed.celebratedKeys) ? parsed.celebratedKeys : [],
     };

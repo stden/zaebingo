@@ -3,24 +3,21 @@
  * Compatible with both UI cards (4×9 personal / 5×5 team) and MCP import_cards format.
  */
 
-import { normalizePatternForCard } from "./bingo.js";
+import { isCellClosed } from "./bingo.js";
 import { createCard, createEmptyCell } from "./storage.js";
-
-const FREE_RE = /^(?:free|свободно|бонус|star|пусто)$/i;
 
 function splitArtistTitle(line) {
   const s = line.trim();
-  if (!s) return { artist: "", title: "", raw: "", is_free: false };
-  if (FREE_RE.test(s)) return { artist: "", title: "FREE", raw: "FREE", is_free: true };
+  if (!s) return { artist: "", title: "", raw: "" };
   if (s.includes(" — ")) {
     const [artist, title] = s.split(" — ", 2).map((x) => x.trim());
-    return { artist, title, raw: s, is_free: false };
+    return { artist, title, raw: s };
   }
   if (s.includes(" - ")) {
     const [artist, title] = s.split(" - ", 2).map((x) => x.trim());
-    return { artist, title, raw: s, is_free: false };
+    return { artist, title, raw: s };
   }
-  return { artist: "", title: s, raw: s, is_free: false };
+  return { artist: "", title: s, raw: s };
 }
 
 export function parseSongList(text) {
@@ -31,7 +28,6 @@ export function parseSongList(text) {
 
 export function cellTextKey(cell) {
   if (!cell) return "";
-  if (cell.is_free) return "FREE";
   return (cell.raw || (cell.artist ? `${cell.artist} — ${cell.title}` : cell.title)).trim();
 }
 
@@ -48,18 +44,17 @@ export function applySongListToCard(card, name, rows, cols, text) {
   for (let i = 0; i < size; i++) {
     const rawLine = list[i] || "";
     if (!rawLine) {
-      nextCells.push(createEmptyCell(false));
+      nextCells.push(createEmptyCell());
       continue;
     }
     const parsed = splitArtistTitle(rawLine);
     const prev = card.cells[i];
-    const sameText = prev && cellTextKey(prev) === (parsed.is_free ? "FREE" : rawLine);
+    const sameText = prev && cellTextKey(prev) === rawLine;
     nextCells.push({
       artist: parsed.artist,
       title: parsed.title,
       raw: parsed.raw,
-      is_free: parsed.is_free,
-      marked: parsed.is_free || Boolean(sameText && prev.marked),
+      marked: Boolean(sameText && prev.marked),
     });
   }
 
@@ -69,7 +64,6 @@ export function applySongListToCard(card, name, rows, cols, text) {
     name: cleanName,
     rows: r,
     cols: c,
-    goal: normalizePatternForCard({ rows: r, cols: c }, card.goal),
     cells: nextCells,
   };
 }
@@ -94,8 +88,7 @@ export function exportDeckPayload(cards) {
     rows: card.rows,
     cols: card.cols,
     songs: card.cells.map((c) => cellTextKey(c)),
-    marks: card.cells.map((c) => Boolean(c && (c.marked || c.is_free))),
-    goal: normalizePatternForCard(card, card.goal),
+    marks: card.cells.map((c) => isCellClosed(c)),
   }));
 }
 
@@ -132,15 +125,14 @@ export function normalizeImportedCard(raw) {
         artist: parsed.artist,
         title: parsed.title,
         raw: parsed.raw,
-        is_free: parsed.is_free,
-        marked: parsed.is_free || Boolean(marks[i] && s),
+        marked: Boolean(marks[i] && s),
       });
     }
   } else {
     return null;
   }
 
-  return createCard(name, rows, cols, cells, raw.goal);
+  return createCard(name, rows, cols, cells);
 }
 
 export async function decodeCardsFromHash(hash) {
@@ -183,6 +175,5 @@ export async function decodeCardsFromHash(hash) {
   }
   return {
     cards,
-    goal: cards[0].goal,
   };
 }

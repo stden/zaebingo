@@ -1473,3 +1473,167 @@ button {
   width: 100%;
   margin-top: 4px;
 }
+
+/* Simultaneous rules & 13-prize panel */
+.prize-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+
+.prize-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.prize-panel-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.prize-cards-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.prize-rule-card {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.prize-rule-card.ready {
+  border-color: var(--green);
+  box-shadow: 0 0 0 1px rgba(50, 232, 117, 0.25);
+}
+
+.prize-rule-card.exhausted {
+  opacity: 0.52;
+}
+
+.prize-rule-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.prize-rule-name {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.prize-rule-cry {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--cyan);
+}
+
+.prize-rule-status {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.prize-slots {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.prize-slot-btn {
+  min-width: 26px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-3);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.prize-slot-btn.claimed {
+  background: rgba(255, 77, 109, 0.18);
+  border-color: var(--danger);
+  color: var(--danger);
+  font-weight: 800;
+}
+
+.quick-next-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.quick-next-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.quick-next-chip {
+  border: 1px solid var(--gold);
+  background: rgba(255, 209, 102, 0.12);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.prize-modal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.prize-modal-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 11px;
+}
+
+.prize-modal-row.exhausted {
+  opacity: 0.58;
+}
+
+.prize-modal-title {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.bingo-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bingo-extra-wins {
+  font-size: 12.5px;
+  color: var(--cyan);
+  margin-bottom: 8px;
+}
+
+.closest-item.exhausted {
+  opacity: 0.56;
+}

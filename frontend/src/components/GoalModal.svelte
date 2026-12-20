@@ -1,44 +1,56 @@
 <script>
-  import { getAllowedPatternsForCard, isTeamCard } from "../lib/bingo.js";
-
   let { store } = $props();
 
-  const card = $derived(store.activeCard);
-  const currentGoal = $derived(store.effectivePattern);
-  const team = $derived(isTeamCard(card));
-  const patternOptions = $derived(
-    getAllowedPatternsForCard(card).map((p) => ({
-      ...p,
-      callPhrase: p.id === "full" && team ? p.teamCall : p.call,
-    }))
-  );
+  const ledger = $derived(store.prizeLedger);
+  const sections = $derived([
+    {
+      title: "🎫 Личная 4×9 (10 призов)",
+      rules: ledger.rules.filter((r) => r.sheet === "personal"),
+    },
+    {
+      title: "👥 Командная 5×5 (3 приза)",
+      rules: ledger.rules.filter((r) => r.sheet === "team"),
+    },
+  ]);
 </script>
 
-<div class="modal-card">
+<div class="modal-card modal-wide">
   <div class="modal-head">
-    <h2>🏆 Официальные комбинации</h2>
+    <h2>🏆 Призы и настройки раунда</h2>
     <button type="button" class="close-btn" aria-label="Закрыть" onclick={() => store.closeModal()}>✕</button>
   </div>
 
   <div class="modal-body">
     <p class="muted">
-      {team
-        ? "Командный бланк 5×5: доступны 2 официальные комбинации (3 приза)."
-        : "Личный бланк 4×9: доступны 4 официальные комбинации (10 призов)."}
+      {`Всего разыграно: ${ledger.totalClaimed} из ${ledger.totalCount} · Осталось: ${ledger.totalRemaining}. Нажмите на слот 🎁, когда приз в раунде уже забран.`}
     </p>
 
-    <div class="pattern-options">
-      {#each patternOptions as p (p.id)}
-        <button
-          type="button"
-          class={["pattern-btn", { active: currentGoal === p.id }]}
-          onclick={() => store.setPattern(p.id)}
-        >
-          <div>{`${p.label}`}</div>
-          <div class="muted">{`Кричать: «${p.callPhrase}» · Призов: ${p.slots}`}</div>
-        </button>
-      {/each}
-    </div>
+    {#each sections as sec (sec.title)}
+      <div class="section-label">{`${sec.title}`}</div>
+      <div class="prize-modal-list">
+        {#each sec.rules as rule (rule.key)}
+          <div class={["prize-modal-row", { exhausted: rule.exhausted }]}>
+            <div class="prize-modal-info">
+              <div class="prize-modal-title">{`${rule.label} · «${rule.call}»`}</div>
+              <div class="muted">{`${rule.desc} · Осталось: ${rule.remaining}/${rule.slotCount}`}</div>
+            </div>
+            <div class="prize-slots">
+              {#each rule.slots as claimed, idx (rule.slotStart + idx)}
+                <button
+                  type="button"
+                  class={["prize-slot-btn", { claimed }]}
+                  aria-label={`${rule.call}: приз ${idx + 1}`}
+                  aria-pressed={claimed}
+                  onclick={() => store.togglePrizeSlot(rule.slotStart + idx)}
+                >
+                  {claimed ? "✓" : "🎁"}
+                </button>
+              {/each}
+            </div>
+          </div>
+        {/each}
+      </div>
+    {/each}
 
     <div class="section-label">Режим игры</div>
     <label class="toggle-row">

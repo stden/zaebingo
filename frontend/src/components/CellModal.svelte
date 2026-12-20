@@ -10,14 +10,12 @@
 
   let title = $state("");
   let artist = $state("");
-  let isFree = $state(false);
   let marked = $state(false);
 
   $effect(() => {
     if (targetCell) {
       title = targetCell.title;
       artist = targetCell.artist;
-      isFree = Boolean(targetCell.is_free);
       marked = Boolean(targetCell.marked);
     }
   });
@@ -34,7 +32,7 @@
       class="modal-body"
       onsubmit={(e) => {
         e.preventDefault();
-        store.saveCellEdit(title, artist, isFree, marked);
+        store.saveCellEdit(title, artist, marked);
       }}
     >
       <label class="field-row">
@@ -48,10 +46,6 @@
       <label class="toggle-row">
         <span>Отмечена</span>
         <input type="checkbox" bind:checked={marked} />
-      </label>
-      <label class="toggle-row">
-        <span>Клетка FREE (бонус)</span>
-        <input type="checkbox" bind:checked={isFree} />
       </label>
       <div class="modal-actions">
         <button type="button" class="btn btn-ghost" onclick={() => store.closeModal()}>

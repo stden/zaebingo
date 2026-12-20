@@ -5,6 +5,7 @@ import App from "../src/App.svelte";
 import BingoGrid from "../src/components/BingoGrid.svelte";
 import BingoOverlay from "../src/components/BingoOverlay.svelte";
 import PinModal from "../src/components/PinModal.svelte";
+import PrizePanel from "../src/components/PrizePanel.svelte";
 import RulesModal from "../src/components/RulesModal.svelte";
 import ShazamBanner from "../src/components/ShazamBanner.svelte";
 import { createCard } from "../src/lib/storage.js";
@@ -131,20 +132,23 @@ describe("main.js, App.svelte, and core components", () => {
     store.closeModal();
 
     // Tabs + badge + add + undo
-    store.game.cards[0].cells[0] = { artist: "ABBA", title: "SOS", raw: "ABBA — SOS", marked: false, is_free: false };
-    store.game.cards[1].cells[0] = { artist: "ABBA", title: "SOS", raw: "ABBA — SOS", marked: false, is_free: false };
+    store.game.cards[0].cells[0] = { artist: "ABBA", title: "SOS", raw: "ABBA — SOS", marked: false };
+    store.game.cards[1].cells[0] = { artist: "Queen", title: "One", raw: "Queen — One", marked: false };
     store.toggleCellMark(store.game.cards[0].id, 0, true);
     const tabs = view.getAllByRole("tab");
     await fireEvent.click(tabs[1]);
     expect(store.activeCard.id).toBe(store.game.cards[1].id);
     await fireEvent.click(view.getByLabelText("Добавить карточку"));
     await fireEvent.click(view.container.querySelector(".undo-btn"));
+    store.selectCard(store.game.cards[0].id);
+    flushSync();
 
     // Search input, Shazam button (empty + query), clear search, batch mark
     const searchInput = view.getByPlaceholderText("Быстрый поиск по вашим карточкам...");
     await fireEvent.click(view.container.querySelector(".search-shazam-btn"));
     store.closeModal();
 
+    store.game.cards[1].cells[0] = { artist: "ABBA", title: "SOS", raw: "ABBA — SOS", marked: false };
     await fireEvent.input(searchInput, { target: { value: "ABBA" } });
     flushSync();
     expect(view.container.querySelector(".tab-badge")).toBeTruthy();
@@ -210,14 +214,35 @@ describe("main.js, App.svelte, and core components", () => {
     store.closeModal();
   });
 
+  it("renders PrizePanel ready, exhausted, prize-slot toggle, and quick hot chip states", async () => {
+    const pStore = makeStore();
+    const pCard = pStore.game.cards[0];
+    pCard.cells[0] = { artist: "A", title: "1", raw: "A — 1", marked: true };
+    pCard.cells[9] = { artist: "B", title: "2", raw: "B — 2", marked: true };
+    pCard.cells[18] = { artist: "C", title: "3", raw: "C — 3", marked: true };
+    pCard.cells[27] = { artist: "D", title: "4", raw: "D — 4", marked: false };
+
+    const panelView = render(PrizePanel, { props: { store: pStore } });
+    await fireEvent.click(panelView.getByText(/Все 13 призов/));
+    expect(pStore.activeModal).toBe("goal");
+    await fireEvent.click(panelView.container.querySelector(".quick-next-chip"));
+    expect(pCard.cells[27].marked).toBe(true);
+    pStore.bingoOverlay = null;
+    await fireEvent.click(panelView.container.querySelector(".prize-slot-btn"));
+    expect(pStore.game.prizeMarks[0]).toBe(true);
+    for (let i = 0; i < 10; i++) pStore.game.prizeMarks[i] = true;
+    flushSync();
+    expect(panelView.getByText("Призы за бланк разыграны")).toBeTruthy();
+  });
+
   it("renders BingoGrid across 4x9, 5x5, 3x3, hot, winning, search, shazam, and edit modes", async () => {
     const store = makeStore();
     const card49 = store.game.cards[0];
-    card49.cells[0] = { artist: "ABBA", title: "SOS", raw: "ABBA — SOS", marked: true, is_free: false };
-    card49.cells[9] = { artist: "", title: "Solo", raw: "Solo", marked: true, is_free: false };
-    card49.cells[18] = { artist: "", title: "Third", raw: "Third", marked: true, is_free: false };
-    card49.cells[27] = { artist: "", title: "Fourth", raw: "Fourth", marked: false, is_free: false };
-    card49.cells[1] = { artist: "", title: "FREE", raw: "FREE", marked: true, is_free: true };
+    card49.cells[0] = { artist: "ABBA", title: "SOS", raw: "ABBA — SOS", marked: true };
+    card49.cells[9] = { artist: "", title: "Solo", raw: "Solo", marked: true };
+    card49.cells[18] = { artist: "", title: "Third", raw: "Third", marked: true };
+    card49.cells[27] = { artist: "", title: "Fourth", raw: "Fourth", marked: false };
+    card49.cells[1] = { artist: "", title: "", raw: "", marked: false };
     store.selectCard(card49.id);
     store.searchQuery = "SOS";
     store.shazamMatches = [{ cardId: card49.id, cellIndex: 0 }];
@@ -258,8 +283,8 @@ describe("main.js, App.svelte, and core components", () => {
     expect(banner.getByText(/пока не найдено/)).toBeTruthy();
 
     const c0 = store.game.cards[0];
-    c0.cells[0] = { artist: "ABBA", title: "SOS", raw: "ABBA — SOS", marked: false, is_free: false };
-    c0.cells[1] = { artist: "ABBA", title: "SOS", raw: "ABBA — SOS", marked: true, is_free: false };
+    c0.cells[0] = { artist: "ABBA", title: "SOS", raw: "ABBA — SOS", marked: false };
+    c0.cells[1] = { artist: "ABBA", title: "SOS", raw: "ABBA — SOS", marked: true };
     store.shazamTrack = { title: "SOS", artist: "ABBA", cover_url: "https://img/a.jpg" };
     store.shazamMatches = [
       { cardId: c0.id, cardName: c0.name, cellIndex: 0, coord: "A1" },
@@ -283,9 +308,29 @@ describe("main.js, App.svelte, and core components", () => {
 
     const overlay = render(BingoOverlay, { props: { store } });
     expect(overlay.container.querySelector(".bingo-overlay")).toBeNull();
-    store.bingoOverlay = { phrase: "Да, детка!", meta: "Личная · Столбец 1", songs: ["[A1] ABBA — SOS"] };
+    store.bingoOverlay = {
+      phrase: "Да, детка!",
+      meta: "Личная · Столбец A",
+      remaining: 4,
+      nextSlotIndex: 0,
+      songs: ["[A1] ABBA — SOS"],
+      extraWins: ["Ряд 1 · «Бинго!»"],
+    };
     flushSync();
-    await fireEvent.click(overlay.getByText("Супер! Продолжить игру"));
+    await fireEvent.click(overlay.getByText(/Отметить приз выданным/));
+    expect(store.bingoOverlay).toBeNull();
+    expect(store.game.prizeMarks[0]).toBe(true);
+
+    store.bingoOverlay = {
+      phrase: "Бинго!",
+      meta: "Личная · Ряд 1",
+      remaining: 0,
+      nextSlotIndex: -1,
+      songs: ["[A1] ABBA — SOS"],
+      extraWins: [],
+    };
+    flushSync();
+    await fireEvent.click(overlay.getByText("Продолжить игру"));
     expect(store.bingoOverlay).toBeNull();
 
     // PinModal with real pinError triggered by failed submitPin

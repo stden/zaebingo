@@ -488,7 +488,7 @@ mod tests {
                             { "row": 0, "col": 0, "artist": "ABBA", "title": "Dancing Queen" },
                             { "row": 0, "col": 1, "artist": "Queen", "title": "Radio Ga Ga" },
                             { "row": 1, "col": 0, "artist": "Кино", "title": "Группа крови" },
-                            { "row": 1, "col": 1, "is_free": true }
+                            { "row": 1, "col": 1, "artist": "Жуки", "title": "Батарейка" }
                         ],
                         "notes": ""
                     })

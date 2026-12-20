@@ -10,15 +10,18 @@ import {
   vibrate,
 } from "../src/lib/api.js";
 import {
+  ALL_PRIZE_RULES,
   CENTER_4X9_INDICES,
   CROSS_5X5_INDICES,
-  PATTERNS,
+  PERSONAL_RULES,
+  PRIZE_COUNT,
+  TEAM_RULES,
+  cellHasSong,
   evaluateCard,
-  getAllowedPatternsForCard,
-  getCallPhrase,
-  getPatternLabel,
+  getPrizeLedger,
+  isCellClosed,
   isTeamCard,
-  normalizePatternForCard,
+  normalizePrizeMarks,
 } from "../src/lib/bingo.js";
 import { findActiveLyricIndex, parseSyncedLyrics } from "../src/lib/lyrics.js";
 import {
@@ -156,108 +159,118 @@ describe("api.js", () => {
 });
 
 describe("bingo.js", () => {
-  it("enforces ONLY 5 official combinations cleanly", () => {
-    expect(PATTERNS.map((p) => p.id)).toEqual(["column", "center", "row", "cross", "full"]);
+  it("tracks 13 round prizes, simultaneous official rules, blank cells, and exhaustion", () => {
+    expect(PRIZE_COUNT).toBe(13);
+    expect(PERSONAL_RULES.map((r) => r.id)).toEqual(["column", "center", "row", "full"]);
+    expect(TEAM_RULES.map((r) => r.id)).toEqual(["cross", "full"]);
+    expect(ALL_PRIZE_RULES.reduce((s, r) => s + r.slotCount, 0)).toBe(13);
     expect(CENTER_4X9_INDICES).toEqual([12, 13, 14, 21, 22, 23]);
     expect(CROSS_5X5_INDICES).toEqual([0, 4, 6, 8, 12, 16, 18, 20, 24]);
 
-    const pCard = createCard("Личная", 4, 9);
-    const tCard = createCard("Командная", 5, 5);
+    const pCard = createCard("Личная", 4, 9, buildDemoCells(4, 9));
+    const tCard = createCard("Командная", 5, 5, buildDemoCells(5, 5));
     expect(isTeamCard(pCard)).toBe(false);
     expect(isTeamCard(tCard)).toBe(true);
     expect(isTeamCard(null)).toBe(false);
 
-    expect(getAllowedPatternsForCard(pCard).map((p) => p.id)).toEqual(["column", "center", "row", "full"]);
-    expect(getAllowedPatternsForCard(tCard).map((p) => p.id)).toEqual(["cross", "full"]);
+    // Prize ledger: fresh, partial, exhausted
+    expect(normalizePrizeMarks(null)).toHaveLength(13);
+    const ledger0 = getPrizeLedger();
+    expect(ledger0.totalRemaining).toBe(13);
+    expect(ledger0.rules[0].nextSlotIndex).toBe(0);
 
-    expect(normalizePatternForCard(pCard, "all")).toBe("full");
-    expect(normalizePatternForCard(pCard, "cross")).toBe("column");
-    expect(normalizePatternForCard(pCard, "center")).toBe("center");
-    expect(normalizePatternForCard(tCard, "column")).toBe("cross");
-    expect(normalizePatternForCard(tCard, "all")).toBe("full");
+    const colExhausted = new Array(13).fill(false);
+    colExhausted[0] = colExhausted[1] = colExhausted[2] = colExhausted[3] = true;
+    const ledgerColGone = getPrizeLedger(colExhausted);
+    expect(ledgerColGone.totalRemaining).toBe(9);
+    expect(ledgerColGone.rules[0].exhausted).toBe(true);
+    expect(ledgerColGone.rules[0].nextSlotIndex).toBe(-1);
 
-    expect(getPatternLabel("all")).toBe("Всё поле");
-    expect(getPatternLabel("unknown")).toBe("Столбец");
+    // Blank cell never closes even if marked = true
+    expect(cellHasSong(null)).toBe(false);
+    expect(cellHasSong({ artist: "Кино", title: "" })).toBe(true);
+    expect(isCellClosed({ artist: "", title: "", marked: true })).toBe(false);
+    expect(isCellClosed({ artist: "ABBA", title: "SOS", marked: true })).toBe(true);
 
-    expect(getCallPhrase(pCard, "column")).toBe("Да, детка!");
-    expect(getCallPhrase(pCard, "center")).toBe("В яблочко!");
-    expect(getCallPhrase(pCard, "row")).toBe("Бинго!");
-    expect(getCallPhrase(pCard, "full")).toBe("Заебинго!");
-    expect(getCallPhrase(tCard, "cross")).toBe("Аллилуйя!");
-    expect(getCallPhrase(tCard, "full")).toBe("Мы вынесли всех!");
-  });
-
-  it("evaluates wins, hot cells, small grids, and defaults", () => {
-    const pCard = createCard("4x9", 4, 9);
-    CENTER_4X9_INDICES.forEach((i) => {
+    // Simultaneous Column A + Center D2-F3 win on 4x9
+    [0, 9, 18, 27, ...CENTER_4X9_INDICES].forEach((i) => {
       pCard.cells[i].marked = true;
     });
-    const centerWin = evaluateCard(pCard, "center");
-    expect(centerWin.isBingo).toBe(true);
-    expect(centerWin.winningLabel).toContain("В яблочко!");
+    // Row 1 has 8/9 closed -> missing index 8 (hot); Col B (1,10,19,28) has 2/4 closed -> twoAway
+    [1, 2, 3, 4, 5, 6, 7, 10].forEach((i) => {
+      pCard.cells[i].marked = true;
+    });
+    const sim = evaluateCard(pCard);
+    expect(sim.isBingo).toBe(true);
+    expect(sim.completedWins.map((w) => w.call)).toContain("Да, детка!");
+    expect(sim.completedWins.map((w) => w.call)).toContain("В яблочко!");
+    expect(sim.hotCells.has(8)).toBe(true);
+    expect(sim.oneAwayCount).toBeGreaterThanOrEqual(1);
+    expect(sim.twoAwayCount).toBeGreaterThanOrEqual(1);
 
-    // Row 0 hot (8/9 marked -> missing cell 8)
-    for (let c = 0; c < 8; c++) pCard.cells[c].marked = true;
-    const hotRow = evaluateCard(pCard, "row");
-    expect(hotRow.isBingo).toBe(false);
-    expect(hotRow.closestRemaining).toBe(1);
-    expect(hotRow.hotCells.has(8)).toBe(true);
+    // When Column prizes are exhausted, only Center remains winning
+    const noColWin = evaluateCard(pCard, colExhausted);
+    expect(noColWin.completedWins.map((w) => w.call)).toEqual(["В яблочко!"]);
 
-    // Column & full default arg
-    pCard.cells[0].marked = true;
-    pCard.cells[9].marked = true;
-    pCard.cells[18].marked = true;
-    pCard.cells[27].marked = true;
-    expect(evaluateCard(pCard).isBingo).toBe(true);
-    expect(evaluateCard(pCard, "full").isBingo).toBe(false);
+    // Exhaust all personal prizes
+    const allPersonalGone = new Array(13).fill(false).map((_, i) => i < 10);
+    const exhaustedEval = evaluateCard(pCard, allPersonalGone);
+    expect(exhaustedEval.allExhausted).toBe(true);
+    expect(exhaustedEval.isBingo).toBe(false);
 
-    // Tiny grid edge cases (center on 2x2 is empty, cross on 4x9 fallback vs small 2x2)
-    const tiny = createCard("2x2", 2, 2);
-    tiny.cells[0].marked = true;
-    tiny.cells[1].marked = true;
-    tiny.cells[2].is_free = true;
-    const noSets = evaluateCard(tiny, "center");
-    expect(noSets.closestRemaining).toBe(0);
-    expect(noSets.isBingo).toBe(false);
+    // Team 5x5: completing row 0 alone gives NO prize!
+    [0, 1, 2, 3, 4].forEach((i) => {
+      tCard.cells[i].marked = true;
+    });
+    const rowOnlyTeam = evaluateCard(tCard);
+    expect(rowOnlyTeam.isBingo).toBe(false);
 
-    const tCard = createCard("5x5", 5, 5);
+    // Team 5x5 cross win -> "Аллилуйя!"
     CROSS_5X5_INDICES.forEach((i) => {
       tCard.cells[i].marked = true;
     });
-    const tWin = evaluateCard(tCard, "cross");
-    expect(tWin.isBingo).toBe(true);
-    expect(tWin.winningLabel).toContain("Аллилуйя!");
+    const teamCross = evaluateCard(tCard);
+    expect(teamCross.isBingo).toBe(true);
+    expect(teamCross.primaryWin.call).toBe("Аллилуйя!");
 
-    const nonSquareCross = createCard("3x4", 3, 4);
-    expect(evaluateCard({ ...nonSquareCross, rows: 5, cols: 5 }, "cross").isBingo).toBe(false);
-    // Cover nonSquare getNamedSets cross guard when card dimensions aren't 5x5 via direct full
-    const rectCard = createCard("2x3", 2, 3);
-    rectCard.cells.forEach((c) => {
+    // Team full blackout
+    tCard.cells.forEach((c) => {
       c.marked = true;
     });
-    expect(evaluateCard(rectCard, "full").isBingo).toBe(true);
+    expect(evaluateCard(tCard).completedWins.map((w) => w.call)).toEqual(["Аллилуйя!", "Мы вынесли всех!"]);
 
-    // Empty rows guard (0 sets -> closestRemaining 0) and non-square center fallback
-    const nullCellCard = {
-      id: "edge",
-      rows: 2,
-      cols: 2,
-      cells: [null, { marked: true }, { marked: false }, { is_free: true }],
-    };
-    const e1 = evaluateCard(nullCellCard, "center");
-    expect(e1.markedCount).toBe(2);
-    expect(e1.closestRemaining).toBe(0);
+    // Tiny grid (2x2 center skipped; missingBlankCount tie-break; hot cell blank ignored; column fallback)
+    const tiny = createCard("2x2", 2, 2, [
+      { artist: "A", title: "1", marked: true },
+      { artist: "B", title: "2", marked: false },
+      { artist: "C", title: "3", marked: true },
+      createEmptyCell(), // blank cell at B2
+    ]);
+    // Column A (0,2) wins! Column B (1,3) misses 2; Row 0 (0,1) misses 1 (has song -> hot!), Row 1 (2,3) misses 1 (blank -> NOT hot!)
+    const tinyEval = evaluateCard(tiny);
+    expect(tinyEval.isBingo).toBe(true);
+    expect(tinyEval.hotCells.has(1)).toBe(true);
+    expect(tinyEval.hotCells.has(3)).toBe(false);
 
-    // Cover cross rows !== cols branch cleanly by checking 3x3 cross too
-    const sq3 = createCard("3x3", 3, 3);
-    expect(evaluateCard(sq3, "column").closestRemaining).toBe(3);
+    // Verify nextTarget prefers non-blank tie-break when two lines both miss 1 cell
+    const tie = createCard("2x2-tie", 2, 2, [
+      { artist: "A", title: "1", marked: true },
+      createEmptyCell(), // Row 1 missing blank
+      { artist: "C", title: "3", marked: false }, // Col 1 missing song
+      { artist: "D", title: "4", marked: false },
+    ]);
+    const tieEval = evaluateCard(tie);
+    expect(tieEval.nextTarget.name).toBe("Столбец A");
+    expect(evaluateCard(tie, colExhausted).nextTarget.name).toBe("Ряд 1");
 
-    // Check column sorting when cols have different missing counts
-    const rectCols = createCard("2x3b", 2, 3);
-    rectCols.cells[2].marked = true; // col 2 needs only 1, col 0 & 1 need 2
-    const colEval = evaluateCard(rectCols, "column");
-    expect(colEval.closestRemaining).toBe(1);
-    expect(colEval.closestName).toBe("Столбец 3");
+    // Exhausted best line beats an equal-missing exhausted line with fewer blanks
+    const blankRowDone = createCard("2x2-done", 2, 2, [
+      { artist: "A", title: "1", marked: true },
+      { artist: "B", title: "2", marked: true },
+      { artist: "C", title: "3", marked: false },
+      { artist: "D", title: "4", marked: false },
+    ]);
+    expect(evaluateCard(blankRowDone).nextTarget.name).toBe("Столбец A");
   });
 });
 
@@ -316,16 +329,16 @@ describe("matcher.js", () => {
     expect(cellCoord(1, 10)).toBe("112");
 
     const card = createCard("4x9", 4, 9);
-    card.cells[0] = { artist: "ABBA", title: "SOS", raw: "ABBA — SOS", marked: false, is_free: false };
-    card.cells[1] = createEmptyCell(true);
-    card.cells[2] = createEmptyCell(false);
+    card.cells[0] = { artist: "ABBA", title: "SOS", raw: "ABBA — SOS", marked: false };
+    card.cells[1] = createEmptyCell();
+    card.cells[2] = createEmptyCell();
     expect(findMatchesAcrossCards([card], "SOS", "ABBA").length).toBe(1);
     expect(searchCardsLocal([card], "")).toEqual([]);
     expect(searchCardsLocal([card], "ABBA").length).toBe(1);
     expect(searchCardsLocal([card], "totallymissingnomatch")).toEqual([]);
     expect(searchCardsLocal([card], "abba").length).toBe(1);
     // Fuzzy local search hit without substring containment
-    card.cells[3] = { artist: "Qwerty", title: "Baterikaa", raw: "", marked: false, is_free: false };
+    card.cells[3] = { artist: "Qwerty", title: "Baterikaa", raw: "", marked: false };
     expect(searchCardsLocal([card], "Batareika").some((m) => m.cellIndex === 3)).toBe(true);
   });
 });
@@ -346,7 +359,8 @@ describe("storage.js & share.js", () => {
     expect(def.cards[0].cols).toBe(9);
     expect(def.cards[1].rows).toBe(5);
     expect(def.cards[1].cols).toBe(5);
-    expect(def.cards[1].cells[12].is_free).toBe(false);
+    expect(def.prizeMarks).toHaveLength(13);
+    expect(def.prizeMarks.every((m) => m === false)).toBe(true);
 
     saveState(def);
     expect(loadState().cards.length).toBe(2);
@@ -356,7 +370,7 @@ describe("storage.js & share.js", () => {
 
     localStorage.setItem(
       "zaebingo_state_v1",
-      JSON.stringify({ cards: [{ id: "x", rows: 5, cols: 5, cells: [] }], activeCardId: "missing" })
+      JSON.stringify({ cards: [{ id: "x", rows: 5, cols: 5, cells: [] }, { name: "", cells: [] }], activeCardId: "missing" })
     );
     expect(loadState().activeCardId).toBe("x");
 
@@ -405,25 +419,25 @@ describe("storage.js & share.js", () => {
 
   it("handles share link parsing, card normalization, mark preservation, and gzip hash errors", async () => {
     expect(parseSongList("")).toEqual([]);
-    expect(parseSongList("A — 1; B - 2\r\nFREE\n\nSolo")).toEqual(["A — 1", "B - 2", "FREE", "", "Solo"]);
+    expect(parseSongList("A — 1; B - 2\r\n\nSolo")).toEqual(["A — 1", "B - 2", "", "Solo"]);
     expect(cellTextKey(null)).toBe("");
-    expect(cellTextKey({ is_free: true })).toBe("FREE");
     expect(cellTextKey({ artist: "ABBA", title: "SOS", raw: "" })).toBe("ABBA — SOS");
     expect(cellTextKey({ artist: "", title: "Solo", raw: "" })).toBe("Solo");
+    expect(cellTextKey({ artist: "", title: "", raw: "" })).toBe("");
 
     const baseCard = createCard("Test", 2, 2, [
       { artist: "ABBA", title: "SOS", raw: "ABBA — SOS", marked: true },
       { artist: "", title: "Solo", raw: "Solo", marked: false },
     ]);
     expect(() => applySongListToCard(baseCard, "X", 2, 2, "1\n2\n3\n4\n5")).toThrow();
-    const updated = applySongListToCard(baseCard, "", "", "", "ABBA — SOS\nB - T\nFREE\n");
+    const updated = applySongListToCard(baseCard, "", "", "", "ABBA — SOS\nB - T\nSolo\n");
     expect(updated.name).toBe("Test");
     expect(updated.cells[0].marked).toBe(true);
     expect(updated.cells[1].artist).toBe("B");
-    expect(updated.cells[2].is_free).toBe(true);
+    expect(updated.cells[2].title).toBe("Solo");
     expect(updated.cells[3].title).toBe("");
 
-    expect(exportDeckPayload([updated])[0].goal).toBe("column");
+    expect(exportDeckPayload([updated])[0].songs).toEqual(["ABBA — SOS", "B - T", "Solo", ""]);
     expect(exportDeckPayload([{ ...updated, cells: [null] }])[0].marks).toEqual([false]);
 
     await expect(encodeCardsToHash([])).rejects.toThrow();
@@ -432,24 +446,23 @@ describe("storage.js & share.js", () => {
     expect(hash.startsWith("#cards=")).toBe(true);
     const decoded = await decodeCardsFromHash(hash);
     expect(decoded.cards[0].cells[0].title).toBe("SOS");
-    expect(decoded.goal).toBe("column");
 
-    const hashSongsOnly = await (async () => {
-      const gz = await encodeCardsToHash([{
+    const hashSongsOnly = await encodeCardsToHash([
+      {
         name: "S",
         rows: 5,
         cols: 5,
-        cells: [{ artist: "", title: "Track", raw: "Track", marked: true, is_free: false }],
-      }]);
-      return gz;
-    })();
+        cells: [{ artist: "", title: "Track", raw: "Track", marked: true }],
+      },
+    ]);
     expect((await decodeCardsFromHash(hashSongsOnly)).cards[0].rows).toBe(5);
 
     expect(normalizeImportedCard(null)).toBeNull();
     expect(normalizeImportedCard({ name: "Bad" })).toBeNull();
     expect(normalizeImportedCard({ songs: ["A"], marks: [true] }).cells[0].marked).toBe(true);
+    expect(normalizeImportedCard({ songs: [""], marks: [true] }).cells[0].marked).toBe(false);
     expect(normalizeImportedCard({ songs: [""] }).rows).toBe(4);
-    expect(normalizeImportedCard({ cells: [{ is_free: true }] }).cells[0].title).toBe("FREE");
+    expect(normalizeImportedCard({ cells: [{ artist: "K", title: "T", marked: true }] }).cells[0].marked).toBe(true);
 
     await expect(decodeCardsFromHash("")).rejects.toThrow();
     await expect(decodeCardsFromHash("#cards=")).rejects.toThrow();
