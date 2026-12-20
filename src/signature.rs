@@ -142,9 +142,9 @@ fn pick_peaks(history: &History, peaks: &mut BTreeMap<FrequencyBand, Vec<Frequen
         if power < MIN_PEAK_POWER || power < reference[below] {
             continue;
         }
-        let beats_freq = FREQUENCY_NEIGHBOUR_DISTANCES.iter().all(|d| {
-            power > reference[below - d] && power > reference[below + d]
-        });
+        let beats_freq = FREQUENCY_NEIGHBOUR_DISTANCES
+            .iter()
+            .all(|d| power > reference[below - d] && power > reference[below + d]);
         let beats_time = time_neighbours.iter().all(|frame| power > frame[below]);
         if !beats_freq || !beats_time {
             continue;
@@ -249,7 +249,8 @@ pub fn generate_signature(samples_16k_mono: &[i16]) -> ShazamSignature {
     let mut history = History::new();
     let mut peaks: BTreeMap<FrequencyBand, Vec<FrequencyPeak>> = BTreeMap::new();
 
-    for hop in samples_16k_mono.chunks_exact(HOP_LENGTH) {
+    let (hops, _) = samples_16k_mono.as_chunks::<HOP_LENGTH>();
+    for hop in hops {
         samples.copy_within(HOP_LENGTH.., 0);
         samples[FRAME_LENGTH - HOP_LENGTH..].copy_from_slice(hop);
 
@@ -313,12 +314,30 @@ mod tests {
     #[test]
     fn test_frequency_band_boundaries() {
         assert_eq!(FrequencyBand::containing(249), None);
-        assert_eq!(FrequencyBand::containing(250), Some(FrequencyBand::Hz250To520));
-        assert_eq!(FrequencyBand::containing(519), Some(FrequencyBand::Hz250To520));
-        assert_eq!(FrequencyBand::containing(520), Some(FrequencyBand::Hz520To1450));
-        assert_eq!(FrequencyBand::containing(1450), Some(FrequencyBand::Hz1450To3500));
-        assert_eq!(FrequencyBand::containing(3500), Some(FrequencyBand::Hz3500To5500));
-        assert_eq!(FrequencyBand::containing(5500), Some(FrequencyBand::Hz3500To5500));
+        assert_eq!(
+            FrequencyBand::containing(250),
+            Some(FrequencyBand::Hz250To520)
+        );
+        assert_eq!(
+            FrequencyBand::containing(519),
+            Some(FrequencyBand::Hz250To520)
+        );
+        assert_eq!(
+            FrequencyBand::containing(520),
+            Some(FrequencyBand::Hz520To1450)
+        );
+        assert_eq!(
+            FrequencyBand::containing(1450),
+            Some(FrequencyBand::Hz1450To3500)
+        );
+        assert_eq!(
+            FrequencyBand::containing(3500),
+            Some(FrequencyBand::Hz3500To5500)
+        );
+        assert_eq!(
+            FrequencyBand::containing(5500),
+            Some(FrequencyBand::Hz3500To5500)
+        );
         assert_eq!(FrequencyBand::containing(5501), None);
     }
 
@@ -412,6 +431,9 @@ mod tests {
         let sig = generate_signature(&samples);
         assert!(sig.uri.starts_with(DATA_URI_PREFIX));
         assert!(sig.sample_ms >= 3900);
-        assert!(sig.peak_count > 0, "expected peaks on pulsed multi-tone signal");
+        assert!(
+            sig.peak_count > 0,
+            "expected peaks on pulsed multi-tone signal"
+        );
     }
 }

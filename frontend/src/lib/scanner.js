@@ -2,6 +2,8 @@
  * Client-side image compression and AI photo-to-grid OCR upload helper.
  */
 
+import { HttpError } from "./api.js";
+
 const MAX_CLIENT_SIDE = 1800;
 
 export async function compressImageToJpeg(file) {
@@ -51,10 +53,11 @@ export async function uploadCardPhoto(file, gridHint, pin) {
   fd.append("image", jpegBlob, "card.jpg");
   if (gridHint && gridHint !== "auto" && gridHint.includes("x")) {
     const [r, c] = gridHint.split("x").map((n) => parseInt(n, 10));
-    if (r >= 2 && r <= 8) fd.append("rows", String(r));
-    if (c >= 2 && c <= 8) fd.append("cols", String(c));
+    if (r >= 2 && r <= 9) fd.append("rows", String(r));
+    if (c >= 2 && c <= 9) fd.append("cols", String(c));
   }
 
+  /** @type {Record<string, string>} */
   const headers = {};
   if (pin) headers["X-Access-Pin"] = pin;
 
@@ -72,9 +75,7 @@ export async function uploadCardPhoto(file, gridHint, pin) {
     } catch {
       // ignore
     }
-    const err = new Error(msg);
-    err.status = resp.status;
-    throw err;
+    throw new HttpError(msg, resp.status);
   }
 
   return resp.json();

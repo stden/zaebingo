@@ -15,7 +15,7 @@ use crate::config::{
     get_client_ip, json_error, require_access_pin, verify_pin_value, Settings,
     SlidingWindowRateLimiter,
 };
-use crate::{mcp, ocr, shazam};
+use crate::{db, mcp, ocr, shazam};
 
 pub struct AppState {
     pub settings: Settings,
@@ -69,6 +69,23 @@ fn default_chart_limit() -> usize {
     25
 }
 
+#[derive(Deserialize)]
+struct DeckUpsertRequest {
+    #[serde(default = "default_deck_source")]
+    source: String,
+    cards: serde_json::Value,
+    #[serde(default = "default_empty_array")]
+    prize_marks: serde_json::Value,
+}
+
+fn default_deck_source() -> String {
+    "browser".to_string()
+}
+
+fn default_empty_array() -> serde_json::Value {
+    json!([])
+}
+
 async fn health() -> Json<serde_json::Value> {
     Json(json!({ "status": "ok" }))
 }
@@ -78,6 +95,7 @@ async fn api_config(State(state): State<Arc<AppState>>) -> Json<serde_json::Valu
         "pin_required": !state.settings.zaebingo_pin.is_empty(),
         "ocr_available": !state.settings.openai_api_key.is_empty(),
         "shazam_available": true,
+        "db_enabled": !state.settings.database_url.is_empty(),
         "brand_name": state.settings.brand_name,
         "max_upload_mb": state.settings.max_upload_bytes / (1024 * 1024),
         "backend": "rust-axum",
@@ -144,10 +162,18 @@ async fn api_scan_card(
                 image_bytes = Some(data.to_vec());
             }
             "rows" => {
-                rows_hint = field.text().await.ok().and_then(|t| t.trim().parse::<usize>().ok());
+                rows_hint = field
+                    .text()
+                    .await
+                    .ok()
+                    .and_then(|t| t.trim().parse::<usize>().ok());
             }
             "cols" => {
-                cols_hint = field.text().await.ok().and_then(|t| t.trim().parse::<usize>().ok());
+                cols_hint = field
+                    .text()
+                    .await
+                    .ok()
+                    .and_then(|t| t.trim().parse::<usize>().ok());
             }
             _ => {}
         }
@@ -230,7 +256,10 @@ async fn api_shazam_search(
         return resp;
     }
     if !state.limiter.check_and_record("shazam_meta", &ip, 60, 600) {
-        return json_error(StatusCode::TOO_MANY_REQUESTS, "Слишком много запросов поиска.");
+        return json_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Слишком много запросов поиска.",
+        );
     }
     let res = shazam::search_tracks(
         &state.http,
@@ -275,7 +304,14 @@ async fn api_shazam_lyrics(
     if !state.limiter.check_and_record("shazam_meta", &ip, 60, 600) {
         return json_error(StatusCode::TOO_MANY_REQUESTS, "Слишком много запросов.");
     }
-    let res = shazam::fetch_lyrics(&state.http, &state.settings, &params.artist, &params.title, 7).await;
+    let res = shazam::fetch_lyrics(
+        &state.http,
+        &state.settings,
+        &params.artist,
+        &params.title,
+        7,
+    )
+    .await;
     Json(res).into_response()
 }
 
@@ -292,8 +328,106 @@ async fn api_shazam_charts(
     if !state.limiter.check_and_record("shazam_meta", &ip, 60, 600) {
         return json_error(StatusCode::TOO_MANY_REQUESTS, "Слишком много запросов.");
     }
-    let res = shazam::get_top_charts(&state.http, &state.settings, &params.country, params.limit).await;
+    let res =
+        shazam::get_top_charts(&state.http, &state.settings, &params.country, params.limit).await;
     Json(res).into_response()
+}
+
+async fn api_get_deck(
+    State(state): State<Arc<AppState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    AxumPath(deck_id): AxumPath<String>,
+) -> Response {
+    let ip = get_client_ip(addr, &headers);
+    if let Err(resp) = require_access_pin(&state.settings, &state.limiter, &ip, &headers) {
+        return resp;
+    }
+    if state.settings.database_url.is_empty() {
+        return json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "База данных PostgreSQL не настроена.",
+        );
+    }
+    match db::get_deck(&state.settings.database_url, &deck_id) {
+        Ok(Some(deck)) => Json(deck).into_response(),
+        Ok(None) => json_error(StatusCode::NOT_FOUND, "Колода не найдена."),
+        Err(msg) => json_error(StatusCode::UNPROCESSABLE_ENTITY, msg),
+    }
+}
+
+async fn api_put_deck(
+    State(state): State<Arc<AppState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    AxumPath(deck_id): AxumPath<String>,
+    Json(payload): Json<DeckUpsertRequest>,
+) -> Response {
+    let ip = get_client_ip(addr, &headers);
+    if let Err(resp) = require_access_pin(&state.settings, &state.limiter, &ip, &headers) {
+        return resp;
+    }
+    if state.settings.database_url.is_empty() {
+        return json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "База данных PostgreSQL не настроена.",
+        );
+    }
+    match db::upsert_deck(
+        &state.settings.database_url,
+        &deck_id,
+        &payload.source,
+        &payload.cards,
+        &payload.prize_marks,
+    ) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(msg) => json_error(StatusCode::UNPROCESSABLE_ENTITY, msg),
+    }
+}
+
+async fn api_list_recognitions(
+    State(state): State<Arc<AppState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    AxumPath(deck_id): AxumPath<String>,
+) -> Response {
+    let ip = get_client_ip(addr, &headers);
+    if let Err(resp) = require_access_pin(&state.settings, &state.limiter, &ip, &headers) {
+        return resp;
+    }
+    if state.settings.database_url.is_empty() {
+        return json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "База данных PostgreSQL не настроена.",
+        );
+    }
+    match db::list_recognitions(&state.settings.database_url, &deck_id) {
+        Ok(items) => Json(json!({ "items": items })).into_response(),
+        Err(msg) => json_error(StatusCode::UNPROCESSABLE_ENTITY, msg),
+    }
+}
+
+async fn api_append_recognition(
+    State(state): State<Arc<AppState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    AxumPath(deck_id): AxumPath<String>,
+    Json(payload): Json<serde_json::Value>,
+) -> Response {
+    let ip = get_client_ip(addr, &headers);
+    if let Err(resp) = require_access_pin(&state.settings, &state.limiter, &ip, &headers) {
+        return resp;
+    }
+    if state.settings.database_url.is_empty() {
+        return json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "База данных PostgreSQL не настроена.",
+        );
+    }
+    match db::append_recognition(&state.settings.database_url, &deck_id, &payload) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(msg) => json_error(StatusCode::UNPROCESSABLE_ENTITY, msg),
+    }
 }
 
 pub fn build_router(state: Arc<AppState>) -> Router {
@@ -308,17 +442,19 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/shazam/track/{track_id}", get(api_shazam_track))
         .route("/api/shazam/lyrics", get(api_shazam_lyrics))
         .route("/api/shazam/charts", get(api_shazam_charts))
+        .route("/api/decks/{deck_id}", get(api_get_deck).put(api_put_deck))
+        .route(
+            "/api/recognitions/{deck_id}",
+            get(api_list_recognitions).post(api_append_recognition),
+        )
         .route("/mcp", get(mcp::handle_mcp_get).post(mcp::handle_mcp_post))
         .fallback_service(ServeDir::new(static_dir))
         .layer(DefaultBodyLimit::max(15 * 1024 * 1024))
         .with_state(state)
 }
 
-pub async fn run_server<F>(
-    listener: tokio::net::TcpListener,
-    app: Router,
-    shutdown: F,
-) where
+pub async fn run_server<F>(listener: tokio::net::TcpListener, app: Router, shutdown: F)
+where
     F: Future<Output = ()> + Send + 'static,
 {
     axum::serve(
@@ -336,7 +472,11 @@ mod tests {
     use std::io::Cursor;
     use std::process::Stdio;
 
-    async fn spawn_mock_backend_upstream() -> (String, tokio::sync::oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
+    async fn spawn_mock_backend_upstream() -> (
+        String,
+        tokio::sync::oneshot::Sender<()>,
+        tokio::task::JoinHandle<()>,
+    ) {
         let app = Router::new()
             .route(
                 "/v1/chat/completions",
@@ -413,16 +553,28 @@ mod tests {
 
     async fn spawn_test_app(
         max_upload_bytes: usize,
+        database_url: String,
     ) -> (
         String,
+        std::path::PathBuf,
         tokio::sync::oneshot::Sender<()>,
         tokio::task::JoinHandle<()>,
         tokio::sync::oneshot::Sender<()>,
         tokio::task::JoinHandle<()>,
     ) {
         let (up, up_tx, up_h) = spawn_mock_backend_upstream().await;
+        let static_dir =
+            std::env::temp_dir().join(format!("zb_app_static_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&static_dir).unwrap();
+        std::fs::write(
+            static_dir.join("index.html"),
+            "<!doctype html><title>Test</title>",
+        )
+        .unwrap();
+
         let state = Arc::new(AppState {
             settings: Settings {
+                database_url,
                 openai_api_key: "sk-test".into(),
                 openai_vision_model: "gpt-4.1".into(),
                 openai_vision_fallback_model: "gpt-4o".into(),
@@ -435,10 +587,9 @@ mod tests {
                 zaebingo_pin: "654321".into(),
                 public_base_url: "https://example.com".into(),
                 brand_name: "ЗаеБинго".into(),
-                db_path: String::new(),
                 max_upload_bytes,
                 bind_addr: "127.0.0.1:0".into(),
-                static_dir: "static".into(),
+                static_dir: static_dir.to_string_lossy().to_string(),
             },
             limiter: SlidingWindowRateLimiter::new(),
             http: reqwest::Client::new(),
@@ -452,7 +603,14 @@ mod tests {
             })
             .await;
         });
-        (format!("http://{}", addr), tx, handle, up_tx, up_h)
+        (
+            format!("http://{}", addr),
+            static_dir,
+            tx,
+            handle,
+            up_tx,
+            up_h,
+        )
     }
 
     async fn send_truncated_multipart(host_port: &str, path: &str, field_name: &str) -> String {
@@ -474,27 +632,194 @@ mod tests {
 
     #[tokio::test]
     async fn test_http_endpoints_and_rate_limits() {
-        let (base, shutdown_tx, srv_h, up_tx, up_h) = spawn_test_app(100_000).await;
+        let (base, static_dir, shutdown_tx, srv_h, up_tx, up_h) =
+            spawn_test_app(100_000, String::new()).await;
         let client = reqwest::Client::new();
 
         // /health, /api/config, static index
-        assert_eq!(client.get(format!("{base}/health")).send().await.unwrap().status(), 200);
-        assert_eq!(client.get(format!("{base}/api/config")).send().await.unwrap().status(), 200);
-        assert_eq!(client.get(format!("{base}/")).send().await.unwrap().status(), 200);
+        assert_eq!(
+            client
+                .get(format!("{base}/health"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            200
+        );
+        assert_eq!(
+            client
+                .get(format!("{base}/api/config"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            200
+        );
+        assert_eq!(
+            client
+                .get(format!("{base}/"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            200
+        );
 
         // Unauthorized protected endpoints
-        assert_eq!(client.get(format!("{base}/api/shazam/search?q=abba")).send().await.unwrap().status(), 401);
-        assert_eq!(client.get(format!("{base}/api/shazam/track/1")).send().await.unwrap().status(), 401);
-        assert_eq!(client.get(format!("{base}/api/shazam/lyrics?title=SOS")).send().await.unwrap().status(), 401);
-        assert_eq!(client.get(format!("{base}/api/shazam/charts?country=ee")).send().await.unwrap().status(), 401);
+        assert_eq!(
+            client
+                .get(format!("{base}/api/shazam/search?q=abba"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
+        assert_eq!(
+            client
+                .get(format!("{base}/api/shazam/track/1"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
+        assert_eq!(
+            client
+                .get(format!("{base}/api/shazam/lyrics?title=SOS"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
+        assert_eq!(
+            client
+                .get(format!("{base}/api/shazam/charts?country=ee"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
+        assert_eq!(
+            client
+                .get(format!("{base}/api/decks/d1"))
+                .header("X-Real-IP", "10.0.0.2")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
+        assert_eq!(
+            client
+                .put(format!("{base}/api/decks/d1"))
+                .header("X-Real-IP", "10.0.0.2")
+                .json(&json!({ "cards": [{}] }))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
+        assert_eq!(
+            client
+                .get(format!("{base}/api/recognitions/d1"))
+                .header("X-Real-IP", "10.0.0.2")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
+        assert_eq!(
+            client
+                .post(format!("{base}/api/recognitions/d1"))
+                .header("X-Real-IP", "10.0.0.2")
+                .json(&json!({ "title": "A" }))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
+
+        // Authorized DB-disabled endpoints -> 503
+        assert_eq!(
+            client
+                .get(format!("{base}/api/decks/d1"))
+                .header("X-Access-Pin", "654321")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            503
+        );
+        assert_eq!(
+            client
+                .put(format!("{base}/api/decks/d1"))
+                .header("X-Access-Pin", "654321")
+                .json(&json!({ "cards": [{}] }))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            503
+        );
+        assert_eq!(
+            client
+                .get(format!("{base}/api/recognitions/d1"))
+                .header("X-Access-Pin", "654321")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            503
+        );
+        assert_eq!(
+            client
+                .post(format!("{base}/api/recognitions/d1"))
+                .header("X-Access-Pin", "654321")
+                .json(&json!({ "title": "A" }))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            503
+        );
         let no_pin_scan = reqwest::multipart::Form::new().text("rows", "2");
-        assert_eq!(client.post(format!("{base}/api/scan-card")).multipart(no_pin_scan).send().await.unwrap().status(), 401);
+        assert_eq!(
+            client
+                .post(format!("{base}/api/scan-card"))
+                .multipart(no_pin_scan)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
         let no_pin_rec = reqwest::multipart::Form::new().text("x", "1");
-        assert_eq!(client.post(format!("{base}/api/recognize")).multipart(no_pin_rec).send().await.unwrap().status(), 401);
+        assert_eq!(
+            client
+                .post(format!("{base}/api/recognize"))
+                .multipart(no_pin_rec)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
 
         // /api/pin/verify: ok + 10 failures -> 429
         assert_eq!(
-            client.post(format!("{base}/api/pin/verify")).json(&json!({ "pin": "654321" })).send().await.unwrap().status(),
+            client
+                .post(format!("{base}/api/pin/verify"))
+                .json(&json!({ "pin": "654321" }))
+                .send()
+                .await
+                .unwrap()
+                .status(),
             200
         );
         for _ in 0..10 {
@@ -524,49 +849,118 @@ mod tests {
 
         // Authorized search / track / lyrics + rate limit 429
         assert_eq!(
-            client.get(format!("{base}/api/shazam/search?q=abba&mode=track")).header("X-Access-Pin", "654321").send().await.unwrap().status(),
+            client
+                .get(format!("{base}/api/shazam/search?q=abba&mode=track"))
+                .header("X-Access-Pin", "654321")
+                .send()
+                .await
+                .unwrap()
+                .status(),
             200
         );
         assert_eq!(
-            client.get(format!("{base}/api/shazam/track/999")).header("X-Access-Pin", "654321").send().await.unwrap().status(),
+            client
+                .get(format!("{base}/api/shazam/track/999"))
+                .header("X-Access-Pin", "654321")
+                .send()
+                .await
+                .unwrap()
+                .status(),
             404
         );
         assert_eq!(
-            client.get(format!("{base}/api/shazam/track/123")).header("X-Access-Pin", "654321").send().await.unwrap().status(),
+            client
+                .get(format!("{base}/api/shazam/track/123"))
+                .header("X-Access-Pin", "654321")
+                .send()
+                .await
+                .unwrap()
+                .status(),
             200
         );
         assert_eq!(
-            client.get(format!("{base}/api/shazam/lyrics?artist=ABBA&title=SOS")).header("X-Access-Pin", "654321").send().await.unwrap().status(),
+            client
+                .get(format!("{base}/api/shazam/lyrics?artist=ABBA&title=SOS"))
+                .header("X-Access-Pin", "654321")
+                .send()
+                .await
+                .unwrap()
+                .status(),
             200
         );
         assert_eq!(
-            client.get(format!("{base}/api/shazam/charts")).header("X-Access-Pin", "654321").send().await.unwrap().status(),
+            client
+                .get(format!("{base}/api/shazam/charts"))
+                .header("X-Access-Pin", "654321")
+                .send()
+                .await
+                .unwrap()
+                .status(),
             200
         );
         for _ in 0..55 {
-            let _ = client.get(format!("{base}/api/shazam/lyrics?title=SOS")).header("X-Access-Pin", "654321").send().await.unwrap();
+            let _ = client
+                .get(format!("{base}/api/shazam/lyrics?title=SOS"))
+                .header("X-Access-Pin", "654321")
+                .send()
+                .await
+                .unwrap();
         }
         assert_eq!(
-            client.get(format!("{base}/api/shazam/charts?country=ee")).header("X-Access-Pin", "654321").send().await.unwrap().status(),
+            client
+                .get(format!("{base}/api/shazam/charts?country=ee"))
+                .header("X-Access-Pin", "654321")
+                .send()
+                .await
+                .unwrap()
+                .status(),
             429
         );
         assert_eq!(
-            client.get(format!("{base}/api/shazam/search?q=x")).header("X-Access-Pin", "654321").send().await.unwrap().status(),
+            client
+                .get(format!("{base}/api/shazam/search?q=x"))
+                .header("X-Access-Pin", "654321")
+                .send()
+                .await
+                .unwrap()
+                .status(),
             429
         );
         assert_eq!(
-            client.get(format!("{base}/api/shazam/track/1")).header("X-Access-Pin", "654321").send().await.unwrap().status(),
+            client
+                .get(format!("{base}/api/shazam/track/1"))
+                .header("X-Access-Pin", "654321")
+                .send()
+                .await
+                .unwrap()
+                .status(),
             429
         );
         assert_eq!(
-            client.get(format!("{base}/api/shazam/lyrics?title=SOS")).header("X-Access-Pin", "654321").send().await.unwrap().status(),
+            client
+                .get(format!("{base}/api/shazam/lyrics?title=SOS"))
+                .header("X-Access-Pin", "654321")
+                .send()
+                .await
+                .unwrap()
+                .status(),
             429
         );
 
         // /api/scan-card: missing -> 400, valid -> 200, invalid -> 422, rate-limit -> 429
-        let empty_form = reqwest::multipart::Form::new().text("other", "x").text("rows", "2").text("cols", "2");
+        let empty_form = reqwest::multipart::Form::new()
+            .text("other", "x")
+            .text("rows", "2")
+            .text("cols", "2");
         assert_eq!(
-            client.post(format!("{base}/api/scan-card")).header("X-Access-Pin", "654321").multipart(empty_form).send().await.unwrap().status(),
+            client
+                .post(format!("{base}/api/scan-card"))
+                .header("X-Access-Pin", "654321")
+                .multipart(empty_form)
+                .send()
+                .await
+                .unwrap()
+                .status(),
             400
         );
         let img = image::RgbaImage::from_pixel(32, 32, image::Rgba([255, 255, 255, 255]));
@@ -574,170 +968,484 @@ mod tests {
         img.write_to(&mut png, image::ImageFormat::Png).unwrap();
         let png_bytes = png.into_inner();
         let good_form = reqwest::multipart::Form::new()
-            .part("image", reqwest::multipart::Part::bytes(png_bytes.clone()).file_name("c.png"))
+            .part(
+                "image",
+                reqwest::multipart::Part::bytes(png_bytes.clone()).file_name("c.png"),
+            )
             .text("rows", "2")
             .text("cols", "2");
         assert_eq!(
-            client.post(format!("{base}/api/scan-card")).header("X-Access-Pin", "654321").multipart(good_form).send().await.unwrap().status(),
+            client
+                .post(format!("{base}/api/scan-card"))
+                .header("X-Access-Pin", "654321")
+                .multipart(good_form)
+                .send()
+                .await
+                .unwrap()
+                .status(),
             200
         );
         for _ in 0..18 {
-            let f = reqwest::multipart::Form::new()
-                .part("image", reqwest::multipart::Part::bytes(b"bad".to_vec()).file_name("c.png"));
+            let f = reqwest::multipart::Form::new().part(
+                "image",
+                reqwest::multipart::Part::bytes(b"bad".to_vec()).file_name("c.png"),
+            );
             assert_eq!(
-                client.post(format!("{base}/api/scan-card")).header("X-Access-Pin", "654321").multipart(f).send().await.unwrap().status(),
+                client
+                    .post(format!("{base}/api/scan-card"))
+                    .header("X-Access-Pin", "654321")
+                    .multipart(f)
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
                 422
             );
         }
-        let rl_scan = reqwest::multipart::Form::new()
-            .part("image", reqwest::multipart::Part::bytes(png_bytes).file_name("c.png"));
+        let rl_scan = reqwest::multipart::Form::new().part(
+            "image",
+            reqwest::multipart::Part::bytes(png_bytes).file_name("c.png"),
+        );
         assert_eq!(
-            client.post(format!("{base}/api/scan-card")).header("X-Access-Pin", "654321").multipart(rl_scan).send().await.unwrap().status(),
+            client
+                .post(format!("{base}/api/scan-card"))
+                .header("X-Access-Pin", "654321")
+                .multipart(rl_scan)
+                .send()
+                .await
+                .unwrap()
+                .status(),
             429
         );
 
         // /api/recognize: missing -> 400, tiny -> 422, valid -> 200, rate-limit -> 429
         let empty_aud = reqwest::multipart::Form::new().text("x", "1");
         assert_eq!(
-            client.post(format!("{base}/api/recognize")).header("X-Access-Pin", "654321").multipart(empty_aud).send().await.unwrap().status(),
+            client
+                .post(format!("{base}/api/recognize"))
+                .header("X-Access-Pin", "654321")
+                .multipart(empty_aud)
+                .send()
+                .await
+                .unwrap()
+                .status(),
             400
         );
-        let tiny_aud = reqwest::multipart::Form::new()
-            .part("audio", reqwest::multipart::Part::bytes(b"short".to_vec()).file_name("a.wav"));
+        let tiny_aud = reqwest::multipart::Form::new().part(
+            "audio",
+            reqwest::multipart::Part::bytes(b"short".to_vec()).file_name("a.wav"),
+        );
         assert_eq!(
-            client.post(format!("{base}/api/recognize")).header("X-Access-Pin", "654321").multipart(tiny_aud).send().await.unwrap().status(),
+            client
+                .post(format!("{base}/api/recognize"))
+                .header("X-Access-Pin", "654321")
+                .multipart(tiny_aud)
+                .send()
+                .await
+                .unwrap()
+                .status(),
             422
         );
         let wav = tokio::process::Command::new("ffmpeg")
             .stdin(Stdio::null())
-            .args(["-nostdin", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-ac", "1", "-ar", "16000", "-f", "wav", "-"])
+            .args([
+                "-nostdin",
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-f",
+                "wav",
+                "-",
+            ])
             .output()
             .await
             .unwrap()
             .stdout;
-        let ok_aud = reqwest::multipart::Form::new()
-            .part("audio", reqwest::multipart::Part::bytes(wav).file_name("a.wav"));
+        let ok_aud = reqwest::multipart::Form::new().part(
+            "audio",
+            reqwest::multipart::Part::bytes(wav).file_name("a.wav"),
+        );
         assert_eq!(
-            client.post(format!("{base}/api/recognize")).header("X-Access-Pin", "654321").multipart(ok_aud).send().await.unwrap().status(),
+            client
+                .post(format!("{base}/api/recognize"))
+                .header("X-Access-Pin", "654321")
+                .multipart(ok_aud)
+                .send()
+                .await
+                .unwrap()
+                .status(),
             200
         );
         for _ in 0..87 {
-            let f = reqwest::multipart::Form::new()
-                .part("audio", reqwest::multipart::Part::bytes(b"s".to_vec()).file_name("a.wav"));
+            let f = reqwest::multipart::Form::new().part(
+                "audio",
+                reqwest::multipart::Part::bytes(b"s".to_vec()).file_name("a.wav"),
+            );
             assert_eq!(
-                client.post(format!("{base}/api/recognize")).header("X-Access-Pin", "654321").multipart(f).send().await.unwrap().status(),
+                client
+                    .post(format!("{base}/api/recognize"))
+                    .header("X-Access-Pin", "654321")
+                    .multipart(f)
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
                 422
             );
         }
-        let rl_aud = reqwest::multipart::Form::new()
-            .part("audio", reqwest::multipart::Part::bytes(b"s".to_vec()).file_name("a.wav"));
+        let rl_aud = reqwest::multipart::Form::new().part(
+            "audio",
+            reqwest::multipart::Part::bytes(b"s".to_vec()).file_name("a.wav"),
+        );
         assert_eq!(
-            client.post(format!("{base}/api/recognize")).header("X-Access-Pin", "654321").multipart(rl_aud).send().await.unwrap().status(),
+            client
+                .post(format!("{base}/api/recognize"))
+                .header("X-Access-Pin", "654321")
+                .multipart(rl_aud)
+                .send()
+                .await
+                .unwrap()
+                .status(),
             429
         );
 
-        // Oversized uploads -> 413 for both /api/scan-card and /api/recognize
-        let (tiny_base, tiny_tx, tiny_h, tiny_up_tx, tiny_up_h) = spawn_test_app(10).await;
-        let big_img = reqwest::multipart::Form::new()
-            .part("image", reqwest::multipart::Part::bytes(vec![1u8; 64]).file_name("big.png"));
+        // Oversized uploads -> 413 + PostgreSQL deck & recognition HTTP tests
+        let test_db = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL must be set");
+        let (tiny_base, tiny_static, tiny_tx, tiny_h, tiny_up_tx, tiny_up_h) =
+            spawn_test_app(10, test_db).await;
+
+        let deck_id = format!("test:http:{}", uuid::Uuid::new_v4());
         assert_eq!(
-            client.post(format!("{tiny_base}/api/scan-card")).header("X-Access-Pin", "654321").multipart(big_img).send().await.unwrap().status(),
+            client
+                .get(format!("{tiny_base}/api/decks/{deck_id}"))
+                .header("X-Access-Pin", "654321")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            404
+        );
+        assert_eq!(
+            client
+                .get(format!("{tiny_base}/api/decks/%20"))
+                .header("X-Access-Pin", "654321")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            422
+        );
+        assert_eq!(
+            client
+                .put(format!("{tiny_base}/api/decks/{deck_id}"))
+                .header("X-Access-Pin", "654321")
+                .json(&json!({ "cards": [{ "name": "Личная" }] }))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            200
+        );
+        assert_eq!(
+            client
+                .get(format!("{tiny_base}/api/decks/{deck_id}"))
+                .header("X-Access-Pin", "654321")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            200
+        );
+        assert_eq!(
+            client
+                .put(format!("{tiny_base}/api/decks/bad"))
+                .header("X-Access-Pin", "654321")
+                .json(&json!({ "source": "bad", "cards": [{}] }))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            422
+        );
+        let ev = uuid::Uuid::new_v4().to_string();
+        assert_eq!(
+            client.post(format!("{tiny_base}/api/recognitions/{deck_id}")).header("X-Access-Pin", "654321").json(&json!({ "id": ev, "artist": "ABBA", "title": "SOS", "source": "Shazam", "cells": [] })).send().await.unwrap().status(),
+            200
+        );
+        assert_eq!(
+            client
+                .post(format!("{tiny_base}/api/recognitions/{deck_id}"))
+                .header("X-Access-Pin", "654321")
+                .json(&json!({ "title": "" }))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            422
+        );
+        assert_eq!(
+            client
+                .get(format!("{tiny_base}/api/recognitions/{deck_id}"))
+                .header("X-Access-Pin", "654321")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            200
+        );
+        assert_eq!(
+            client
+                .get(format!("{tiny_base}/api/recognitions/%20"))
+                .header("X-Access-Pin", "654321")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            422
+        );
+        let big_img = reqwest::multipart::Form::new().part(
+            "image",
+            reqwest::multipart::Part::bytes(vec![1u8; 64]).file_name("big.png"),
+        );
+        assert_eq!(
+            client
+                .post(format!("{tiny_base}/api/scan-card"))
+                .header("X-Access-Pin", "654321")
+                .multipart(big_img)
+                .send()
+                .await
+                .unwrap()
+                .status(),
             413
         );
-        let big_aud = reqwest::multipart::Form::new()
-            .part("audio", reqwest::multipart::Part::bytes(vec![1u8; 64]).file_name("big.wav"));
+        let big_aud = reqwest::multipart::Form::new().part(
+            "audio",
+            reqwest::multipart::Part::bytes(vec![1u8; 64]).file_name("big.wav"),
+        );
         assert_eq!(
-            client.post(format!("{tiny_base}/api/recognize")).header("X-Access-Pin", "654321").multipart(big_aud).send().await.unwrap().status(),
+            client
+                .post(format!("{tiny_base}/api/recognize"))
+                .header("X-Access-Pin", "654321")
+                .multipart(big_aud)
+                .send()
+                .await
+                .unwrap()
+                .status(),
             413
         );
 
         // Truncated multipart body mid-field -> 400
         let host_port = tiny_base.strip_prefix("http://").unwrap();
-        assert!(send_truncated_multipart(host_port, "/api/scan-card", "image").await.starts_with("HTTP/1.1 400"));
-        assert!(send_truncated_multipart(host_port, "/api/recognize", "audio").await.starts_with("HTTP/1.1 400"));
+        assert!(
+            send_truncated_multipart(host_port, "/api/scan-card", "image")
+                .await
+                .starts_with("HTTP/1.1 400")
+        );
+        assert!(
+            send_truncated_multipart(host_port, "/api/recognize", "audio")
+                .await
+                .starts_with("HTTP/1.1 400")
+        );
 
         // MCP endpoint: GET -> 405, POST initialize/ping/notifications/tools/calls/errors/rate-limit
         let mcp_get = client.get(format!("{base}/mcp")).send().await.unwrap();
         assert_eq!(mcp_get.status(), 405);
 
         let mcp_url = format!("{base}/mcp");
-        let init = client.post(&mcp_url).json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" })).send().await.unwrap();
+        let init = client
+            .post(&mcp_url)
+            .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" }))
+            .send()
+            .await
+            .unwrap();
         assert_eq!(init.status(), 200);
         assert_eq!(
-            client.post(&mcp_url).json(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).send().await.unwrap().status(),
+            client
+                .post(&mcp_url)
+                .json(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
+                .send()
+                .await
+                .unwrap()
+                .status(),
             202
         );
         assert_eq!(
-            client.post(&mcp_url).json(&json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" })).send().await.unwrap().status(),
+            client
+                .post(&mcp_url)
+                .json(&json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" }))
+                .send()
+                .await
+                .unwrap()
+                .status(),
             200
         );
-        let list = client.post(&mcp_url).json(&json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list" })).send().await.unwrap();
-        assert_eq!(list.json::<serde_json::Value>().await.unwrap()["result"]["tools"].as_array().unwrap().len(), 5);
+        let list = client
+            .post(&mcp_url)
+            .json(&json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            list.json::<serde_json::Value>().await.unwrap()["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .len(),
+            5
+        );
 
         let rules = client.post(&mcp_url).json(&json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "get_rules", "arguments": {} } })).send().await.unwrap();
-        assert!(rules.json::<serde_json::Value>().await.unwrap()["result"]["content"][0]["text"].as_str().unwrap().contains("ЗаеБинго"));
+        assert!(
+            rules.json::<serde_json::Value>().await.unwrap()["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("ЗаеБинго")
+        );
 
         let imp_ok = client.post(&mcp_url).json(&json!({
             "jsonrpc": "2.0", "id": 5, "method": "tools/call",
             "params": { "name": "import_cards", "arguments": { "cards": [{ "name": "Моя", "rows": 2, "cols": 2, "songs": ["A", "B", "C", "D"] }] } }
         })).send().await.unwrap();
-        assert!(imp_ok.json::<serde_json::Value>().await.unwrap()["result"]["structuredContent"]["url"].as_str().unwrap().starts_with("https://example.com/#cards="));
+        assert!(
+            imp_ok.json::<serde_json::Value>().await.unwrap()["result"]["structuredContent"]["url"]
+                .as_str()
+                .unwrap()
+                .starts_with("https://example.com/#cards=")
+        );
 
-        let imp_bad = client.post(&mcp_url).json(&json!({
-            "jsonrpc": "2.0", "id": 6, "method": "tools/call",
-            "params": { "name": "import_cards", "arguments": { "cards": [] } }
-        })).send().await.unwrap();
-        assert_eq!(imp_bad.json::<serde_json::Value>().await.unwrap()["error"]["code"], -32602);
+        let imp_bad = client
+            .post(&mcp_url)
+            .json(&json!({
+                "jsonrpc": "2.0", "id": 6, "method": "tools/call",
+                "params": { "name": "import_cards", "arguments": { "cards": [] } }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            imp_bad.json::<serde_json::Value>().await.unwrap()["error"]["code"],
+            -32602
+        );
 
         let chk_ok = client.post(&mcp_url).json(&json!({
             "jsonrpc": "2.0", "id": 51, "method": "tools/call",
             "params": { "name": "check_cards", "arguments": { "query": "A", "cards": [{ "name": "Моя", "grid": [["A", "B"], ["C", "D"]], "marked": [1] }] } }
         })).send().await.unwrap();
-        assert_eq!(chk_ok.json::<serde_json::Value>().await.unwrap()["result"]["structuredContent"]["matches"].as_array().unwrap().len(), 1);
-        let chk_bad = client.post(&mcp_url).json(&json!({
-            "jsonrpc": "2.0", "id": 52, "method": "tools/call",
-            "params": { "name": "check_cards", "arguments": { "cards": [] } }
-        })).send().await.unwrap();
-        assert_eq!(chk_bad.json::<serde_json::Value>().await.unwrap()["error"]["code"], -32602);
+        assert_eq!(
+            chk_ok.json::<serde_json::Value>().await.unwrap()["result"]["structuredContent"]
+                ["matches"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let chk_bad = client
+            .post(&mcp_url)
+            .json(&json!({
+                "jsonrpc": "2.0", "id": 52, "method": "tools/call",
+                "params": { "name": "check_cards", "arguments": { "cards": [] } }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            chk_bad.json::<serde_json::Value>().await.unwrap()["error"]["code"],
+            -32602
+        );
 
         let srch_ok = client.post(&mcp_url).json(&json!({
             "jsonrpc": "2.0", "id": 7, "method": "tools/call",
             "params": { "name": "search_shazam", "arguments": { "query": "ABBA", "mode": "lyrics", "limit": 3 } }
         })).send().await.unwrap();
         assert_eq!(srch_ok.status(), 200);
-        let srch_bad = client.post(&mcp_url).json(&json!({
-            "jsonrpc": "2.0", "id": 8, "method": "tools/call",
-            "params": { "name": "search_shazam", "arguments": { "query": "   " } }
-        })).send().await.unwrap();
-        assert_eq!(srch_bad.json::<serde_json::Value>().await.unwrap()["error"]["code"], -32602);
+        let srch_bad = client
+            .post(&mcp_url)
+            .json(&json!({
+                "jsonrpc": "2.0", "id": 8, "method": "tools/call",
+                "params": { "name": "search_shazam", "arguments": { "query": "   " } }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            srch_bad.json::<serde_json::Value>().await.unwrap()["error"]["code"],
+            -32602
+        );
 
         let lyr_ok = client.post(&mcp_url).json(&json!({
             "jsonrpc": "2.0", "id": 9, "method": "tools/call",
             "params": { "name": "get_lyrics", "arguments": { "artist": "ABBA", "title": "SOS" } }
         })).send().await.unwrap();
-        assert_eq!(lyr_ok.json::<serde_json::Value>().await.unwrap()["result"]["structuredContent"]["found"], true);
-        let lyr_bad = client.post(&mcp_url).json(&json!({
-            "jsonrpc": "2.0", "id": 10, "method": "tools/call",
-            "params": { "name": "get_lyrics", "arguments": { "title": "" } }
-        })).send().await.unwrap();
-        assert_eq!(lyr_bad.json::<serde_json::Value>().await.unwrap()["error"]["code"], -32602);
+        assert_eq!(
+            lyr_ok.json::<serde_json::Value>().await.unwrap()["result"]["structuredContent"]
+                ["found"],
+            true
+        );
+        let lyr_bad = client
+            .post(&mcp_url)
+            .json(&json!({
+                "jsonrpc": "2.0", "id": 10, "method": "tools/call",
+                "params": { "name": "get_lyrics", "arguments": { "title": "" } }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            lyr_bad.json::<serde_json::Value>().await.unwrap()["error"]["code"],
+            -32602
+        );
 
-        let unk_tool = client.post(&mcp_url).json(&json!({
-            "jsonrpc": "2.0", "id": 11, "method": "tools/call",
-            "params": { "name": "no_such_tool" }
-        })).send().await.unwrap();
-        assert_eq!(unk_tool.json::<serde_json::Value>().await.unwrap()["error"]["code"], -32602);
+        let unk_tool = client
+            .post(&mcp_url)
+            .json(&json!({
+                "jsonrpc": "2.0", "id": 11, "method": "tools/call",
+                "params": { "name": "no_such_tool" }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            unk_tool.json::<serde_json::Value>().await.unwrap()["error"]["code"],
+            -32602
+        );
 
-        let unk_method = client.post(&mcp_url).json(&json!({
-            "jsonrpc": "2.0", "id": 12, "method": "unknown/method"
-        })).send().await.unwrap();
-        assert_eq!(unk_method.json::<serde_json::Value>().await.unwrap()["error"]["code"], -32601);
+        let unk_method = client
+            .post(&mcp_url)
+            .json(&json!({
+                "jsonrpc": "2.0", "id": 12, "method": "unknown/method"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            unk_method.json::<serde_json::Value>().await.unwrap()["error"]["code"],
+            -32601
+        );
 
         for _ in 0..48 {
-            let _ = client.post(&mcp_url).json(&json!({ "jsonrpc": "2.0", "id": 13, "method": "ping" })).send().await.unwrap();
+            let _ = client
+                .post(&mcp_url)
+                .json(&json!({ "jsonrpc": "2.0", "id": 13, "method": "ping" }))
+                .send()
+                .await
+                .unwrap();
         }
         assert_eq!(
-            client.post(&mcp_url).json(&json!({ "jsonrpc": "2.0", "id": 14, "method": "ping" })).send().await.unwrap().status(),
+            client
+                .post(&mcp_url)
+                .json(&json!({ "jsonrpc": "2.0", "id": 14, "method": "ping" }))
+                .send()
+                .await
+                .unwrap()
+                .status(),
             429
         );
 
@@ -749,5 +1457,7 @@ mod tests {
         let _ = tiny_h.await;
         let _ = tiny_up_tx.send(());
         let _ = tiny_up_h.await;
+        let _ = std::fs::remove_dir_all(&static_dir);
+        let _ = std::fs::remove_dir_all(&tiny_static);
     }
 }

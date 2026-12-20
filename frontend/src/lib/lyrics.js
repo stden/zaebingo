@@ -16,8 +16,8 @@ export function parseSyncedLyrics(lrcText) {
       const mins = parseInt(m[1], 10);
       const secs = parseInt(m[2], 10);
       const fracRaw = m[3] || "0";
-      const frac = parseInt(fracRaw, 10) / (fracRaw.length === 3 ? 1000 : fracRaw.length === 2 ? 100 : 10);
-      tags.push(mins * 60 + secs + frac);
+      const denom = fracRaw.length === 3 ? 1000 : fracRaw.length === 2 ? 100 : 10;
+      tags.push(mins * 60 + secs + parseInt(fracRaw, 10) / denom);
       lastEnd = LRC_LINE_RE.lastIndex;
     }
     if (!tags.length) continue;

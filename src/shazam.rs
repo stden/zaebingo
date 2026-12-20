@@ -12,8 +12,7 @@ use crate::config::Settings;
 use crate::signature;
 
 const USER_AGENT_META: &str = "ZaebingoAssistant/1.0";
-const SHAZAM_USER_AGENT: &str =
-    "Dalvik/1.6.0 (Linux; U; Android 4.4.2; GT-N5100 Build/KOT49H)";
+const SHAZAM_USER_AGENT: &str = "Dalvik/1.6.0 (Linux; U; Android 4.4.2; GT-N5100 Build/KOT49H)";
 
 pub fn percent_encode(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
@@ -174,7 +173,10 @@ pub fn extract_track_payload(track: &Value) -> Value {
     }
 
     let has_lyrics = !lyrics_lines.is_empty();
-    let isrc = track.get("isrc").and_then(|v| v.as_str()).map(str::to_string);
+    let isrc = track
+        .get("isrc")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
 
     json!({
         "track_id": track_id,
@@ -230,25 +232,24 @@ pub async fn decode_to_pcm_16k_mono(
     f.write_all(audio_bytes).expect("write temp audio file");
 
     let mut cmd = Command::new(&settings.ffmpeg_bin);
-    cmd.stdin(Stdio::null())
-        .args([
-            "-nostdin",
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-i",
-            tmp_path.to_str().unwrap(),
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            "-t",
-            "12",
-            "-f",
-            "s16le",
-            "-",
-        ]);
+    cmd.stdin(Stdio::null()).args([
+        "-nostdin",
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        tmp_path.to_str().unwrap(),
+        "-ac",
+        "1",
+        "-ar",
+        "16000",
+        "-t",
+        "12",
+        "-f",
+        "s16le",
+        "-",
+    ]);
 
     let output = tokio::time::timeout(
         Duration::from_secs(settings.ffmpeg_timeout_secs),
@@ -268,18 +269,19 @@ pub async fn decode_to_pcm_16k_mono(
         let brief: String = err.chars().take(180).collect();
         return Err(format!(
             "Не удалось обработать аудиофайл: {}",
-            if brief.is_empty() { "ошибка декодирования" } else { &brief }
+            if brief.is_empty() {
+                "ошибка декодирования"
+            } else {
+                &brief
+            }
         ));
     }
     if pcm_len < 4096 {
         return Err("Не удалось обработать аудиофайл: пустая запись".to_string());
     }
 
-    let samples: Vec<i16> = out
-        .stdout
-        .chunks_exact(2)
-        .map(|c| i16::from_le_bytes([c[0], c[1]]))
-        .collect();
+    let (chunks, _) = out.stdout.as_chunks::<2>();
+    let samples: Vec<i16> = chunks.iter().map(|&c| i16::from_le_bytes(c)).collect();
     Ok(samples)
 }
 
@@ -542,7 +544,10 @@ fn extract_itunes_item(item: &Value) -> Value {
         .filter(|s| s.len() >= 4 && s[..4].chars().all(|c| c.is_ascii_digit()))
         .map(|s| s[..4].to_string());
     let apple_url = item.get("trackViewUrl").and_then(|v| v.as_str());
-    let apple_id = item.get("trackId").and_then(|v| v.as_i64()).map(|n| n.to_string());
+    let apple_id = item
+        .get("trackId")
+        .and_then(|v| v.as_i64())
+        .map(|n| n.to_string());
 
     json!({
         "track_id": null,
@@ -637,7 +642,10 @@ async fn lrclib_search(
     query: &str,
     limit: usize,
 ) -> Vec<Value> {
-    let url = format!("{}/api/search", settings.lrclib_base_url.trim_end_matches('/'));
+    let url = format!(
+        "{}/api/search",
+        settings.lrclib_base_url.trim_end_matches('/')
+    );
     let Ok(resp) = client
         .get(&url)
         .header("User-Agent", USER_AGENT_META)
@@ -748,7 +756,11 @@ pub async fn get_top_charts(
     let results: Vec<Value> = entries
         .into_iter()
         .filter_map(|e| {
-            let title = e.pointer("/im:name/label").and_then(|v| v.as_str())?.trim().to_string();
+            let title = e
+                .pointer("/im:name/label")
+                .and_then(|v| v.as_str())?
+                .trim()
+                .to_string();
             let artist = e
                 .pointer("/im:artist/label")
                 .and_then(|v| v.as_str())
@@ -782,7 +794,10 @@ pub async fn get_top_charts(
             let mut preview_url: Option<&str> = None;
             if let Some(links_arr) = e.get("link").and_then(|v| v.as_array()) {
                 for l in links_arr {
-                    let rel = l.pointer("/attributes/rel").and_then(|v| v.as_str()).unwrap_or("");
+                    let rel = l
+                        .pointer("/attributes/rel")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
                     let href = l.pointer("/attributes/href").and_then(|v| v.as_str());
                     if rel == "alternate" && apple_music_url.is_none() {
                         apple_music_url = href;
@@ -829,8 +844,14 @@ pub async fn search_tracks(
     let limit_clean = limit.clamp(1, 20);
 
     let (itunes_list, lrclib_list) = match mode_clean {
-        "track" => (itunes_search(client, settings, q, limit_clean).await, Vec::new()),
-        "lyrics" => (Vec::new(), lrclib_search(client, settings, q, limit_clean).await),
+        "track" => (
+            itunes_search(client, settings, q, limit_clean).await,
+            Vec::new(),
+        ),
+        "lyrics" => (
+            Vec::new(),
+            lrclib_search(client, settings, q, limit_clean).await,
+        ),
         _ => tokio::join!(
             itunes_search(client, settings, q, limit_clean),
             lrclib_search(client, settings, q, limit_clean)
@@ -889,7 +910,11 @@ pub async fn search_tracks(
                 })
                 .expect("seen key in merged");
             let obj = existing.as_object_mut().expect("search item object");
-            if obj.get("lyric_snippet").map(|v| v.is_null()).unwrap_or(true) {
+            if obj
+                .get("lyric_snippet")
+                .map(|v| v.is_null())
+                .unwrap_or(true)
+            {
                 obj.insert("lyric_snippet".to_string(), item["lyric_snippet"].clone());
             }
             if obj.get("lyrics").is_none() {
@@ -922,6 +947,7 @@ mod tests {
 
     fn mock_settings(base: &str) -> Settings {
         Settings {
+            database_url: String::new(),
             openai_api_key: "sk-test".into(),
             openai_vision_model: "gpt-4.1".into(),
             openai_vision_fallback_model: "gpt-4o".into(),
@@ -934,14 +960,17 @@ mod tests {
             zaebingo_pin: "123456".into(),
             public_base_url: "https://example.com".into(),
             brand_name: "ЗаеБинго".into(),
-            db_path: String::new(),
             max_upload_bytes: 12 * 1024 * 1024,
             bind_addr: "127.0.0.1:0".into(),
             static_dir: "static".into(),
         }
     }
 
-    async fn spawn_mock_upstreams() -> (String, tokio::sync::oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
+    async fn spawn_mock_upstreams() -> (
+        String,
+        tokio::sync::oneshot::Sender<()>,
+        tokio::task::JoinHandle<()>,
+    ) {
         let app = Router::new()
             .route(
                 "/discovery/v5/en-US/US/iphone/-/tag/{u1}/{u2}",
@@ -1188,9 +1217,22 @@ mod tests {
         let out = Command::new("ffmpeg")
             .stdin(Stdio::null())
             .args([
-                "-nostdin", "-y", "-hide_banner", "-loglevel", "error",
-                "-f", "lavfi", "-i", &dur,
-                "-ac", "1", "-ar", "16000", "-f", "wav", "-",
+                "-nostdin",
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                &dur,
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-f",
+                "wav",
+                "-",
             ])
             .output()
             .await
@@ -1224,9 +1266,18 @@ mod tests {
         }
 
         let lyrics = "First line\nYou can dance tonight\nLast line";
-        assert_eq!(extract_lyric_snippet(lyrics, "can dance").as_deref(), Some("You can dance tonight"));
-        assert_eq!(extract_lyric_snippet(lyrics, "tonight foo").as_deref(), Some("You can dance tonight"));
-        assert_eq!(extract_lyric_snippet(lyrics, "zzz").as_deref(), Some("First line"));
+        assert_eq!(
+            extract_lyric_snippet(lyrics, "can dance").as_deref(),
+            Some("You can dance tonight")
+        );
+        assert_eq!(
+            extract_lyric_snippet(lyrics, "tonight foo").as_deref(),
+            Some("You can dance tonight")
+        );
+        assert_eq!(
+            extract_lyric_snippet(lyrics, "zzz").as_deref(),
+            Some("First line")
+        );
         assert_eq!(extract_lyric_snippet("", "abc"), None);
 
         let links = build_external_links("ABBA", "DQ", None, None);
@@ -1303,11 +1354,16 @@ mod tests {
         });
         let p2 = extract_track_payload(&alt);
         assert_eq!(p2["cover_url"], "https://example.com/bg.jpg");
-        assert_eq!(p2["preview_url"], "https://audio-ssl.itunes.apple.com/x.m4a");
+        assert_eq!(
+            p2["preview_url"],
+            "https://audio-ssl.itunes.apple.com/x.m4a"
+        );
         assert_eq!(p2["apple_music_url"], "https://music.apple.com/a/1");
 
         // Minimal track with empty hub and missing actions/options
-        let empty_hub = extract_track_payload(&json!({ "title": "EH", "subtitle": "A", "hub": { "options": [{}] } }));
+        let empty_hub = extract_track_payload(
+            &json!({ "title": "EH", "subtitle": "A", "hub": { "options": [{}] } }),
+        );
         assert_eq!(empty_hub["title"], "EH");
 
         // Also minimal track with no hub / no sections
@@ -1323,37 +1379,69 @@ mod tests {
         let client = reqwest::Client::new();
 
         // Recognize: too short, too quiet/short valid wav (<4096 bytes PCM), invalid bytes
-        assert!(recognize_audio(&client, &settings, b"tiny", Some("a.wav")).await.is_err());
+        assert!(recognize_audio(&client, &settings, b"tiny", Some("a.wav"))
+            .await
+            .is_err());
         let short_wav = make_sine_wav_dur("0.05").await;
-        assert!(recognize_audio(&client, &settings, &short_wav, Some("short.wav")).await.is_err());
-        assert!(recognize_audio(&client, &settings, &[0u8; 1024], Some("bad.wav")).await.is_err());
+        assert!(
+            recognize_audio(&client, &settings, &short_wav, Some("short.wav"))
+                .await
+                .is_err()
+        );
+        assert!(
+            recognize_audio(&client, &settings, &[0u8; 1024], Some("bad.wav"))
+                .await
+                .is_err()
+        );
 
         // 1s -> matched ABBA + lrclib enrichment
         let wav1 = make_sine_wav_dur("1").await;
-        let rec = recognize_audio(&client, &settings, &wav1, Some("s.wav")).await.unwrap();
+        let rec = recognize_audio(&client, &settings, &wav1, Some("s.wav"))
+            .await
+            .unwrap();
         assert_eq!(rec["matched"], true);
         assert_eq!(rec["track"]["lyrics_source"], "lrclib");
 
         // 2s -> matched=false (no track); 3s -> matched=false (empty title)
         let wav2 = make_sine_wav_dur("2").await;
-        assert_eq!(recognize_audio(&client, &settings, &wav2, Some("s.wav")).await.unwrap()["matched"], false);
+        assert_eq!(
+            recognize_audio(&client, &settings, &wav2, Some("s.wav"))
+                .await
+                .unwrap()["matched"],
+            false
+        );
         let wav3 = make_sine_wav_dur("3").await;
-        assert_eq!(recognize_audio(&client, &settings, &wav3, Some("s.wav")).await.unwrap()["matched"], false);
+        assert_eq!(
+            recognize_audio(&client, &settings, &wav3, Some("s.wav"))
+                .await
+                .unwrap()["matched"],
+            false
+        );
 
         // 4s -> HTTP 502 error; 5s -> invalid JSON error
         let wav4 = make_sine_wav_dur("4").await;
-        assert!(recognize_audio(&client, &settings, &wav4, Some("s.wav")).await.is_err());
+        assert!(recognize_audio(&client, &settings, &wav4, Some("s.wav"))
+            .await
+            .is_err());
         let wav5 = make_sine_wav_dur("5").await;
-        assert!(recognize_audio(&client, &settings, &wav5, Some("s.wav")).await.is_err());
+        assert!(recognize_audio(&client, &settings, &wav5, Some("s.wav"))
+            .await
+            .is_err());
 
         // missing ffmpeg binary & timeout
         let mut bad_ffmpeg = settings.clone();
         bad_ffmpeg.ffmpeg_bin = "definitely_missing_ffmpeg_binary_xyz".into();
-        assert!(decode_to_pcm_16k_mono(&bad_ffmpeg, &wav1, Some("s.wav")).await.is_err());
+        assert!(decode_to_pcm_16k_mono(&bad_ffmpeg, &wav1, Some("s.wav"))
+            .await
+            .is_err());
 
         let mut fail_empty_err = settings.clone();
         fail_empty_err.ffmpeg_bin = "false".into();
-        assert!(decode_to_pcm_16k_mono(&fail_empty_err, &wav1, Some("s.wav")).await.is_err());
+        assert!(
+            decode_to_pcm_16k_mono(&fail_empty_err, &wav1, Some("s.wav"))
+                .await
+                .is_err()
+        );
 
         let slow_script = std::env::temp_dir().join(format!("zb_slow_{}.sh", Uuid::new_v4()));
         {
@@ -1378,13 +1466,34 @@ mod tests {
         assert_eq!(td["lyrics_source"], "shazam");
 
         // lyrics branches (including /api/search HTTP error & invalid JSON)
-        assert_eq!(fetch_lyrics(&client, &settings, "", "", 3).await["found"], false);
-        assert_eq!(fetch_lyrics(&client, &settings, "ABBA", "Dancing Queen", 3).await["found"], true);
-        assert_eq!(fetch_lyrics(&client, &settings, "ABBA", "EmptyLyrics", 3).await["found"], true);
-        assert_eq!(fetch_lyrics(&client, &settings, "ABBA", "BadJsonLyrics", 3).await["found"], true);
-        assert_eq!(fetch_lyrics(&client, &settings, "X", "missing_song", 3).await["found"], false);
-        assert_eq!(fetch_lyrics(&client, &settings, "", "err_http", 3).await["found"], false);
-        assert_eq!(fetch_lyrics(&client, &settings, "", "bad_json", 3).await["found"], false);
+        assert_eq!(
+            fetch_lyrics(&client, &settings, "", "", 3).await["found"],
+            false
+        );
+        assert_eq!(
+            fetch_lyrics(&client, &settings, "ABBA", "Dancing Queen", 3).await["found"],
+            true
+        );
+        assert_eq!(
+            fetch_lyrics(&client, &settings, "ABBA", "EmptyLyrics", 3).await["found"],
+            true
+        );
+        assert_eq!(
+            fetch_lyrics(&client, &settings, "ABBA", "BadJsonLyrics", 3).await["found"],
+            true
+        );
+        assert_eq!(
+            fetch_lyrics(&client, &settings, "X", "missing_song", 3).await["found"],
+            false
+        );
+        assert_eq!(
+            fetch_lyrics(&client, &settings, "", "err_http", 3).await["found"],
+            false
+        );
+        assert_eq!(
+            fetch_lyrics(&client, &settings, "", "bad_json", 3).await["found"],
+            false
+        );
 
         // enrich_lyrics_if_missing edge cases
         let mut no_title = json!({ "title": "", "lyrics": [] });
@@ -1393,28 +1502,71 @@ mod tests {
         enrich_lyrics_if_missing(&client, &settings, &mut not_found, 2).await;
 
         // search_tracks branches
-        assert!(search_tracks(&client, &settings, "", "all", 5).await["results"].as_array().unwrap().is_empty());
+        assert!(
+            search_tracks(&client, &settings, "", "all", 5).await["results"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
         let all = search_tracks(&client, &settings, "dance", "other_mode", 10).await;
         assert_eq!(all["mode"], "all");
         assert_eq!(all["results"].as_array().unwrap().len(), 3);
         assert!(!all["results"][0]["lyric_snippet"].is_null());
-        assert_eq!(search_tracks(&client, &settings, "fallback", "track", 5).await["results"].as_array().unwrap().len(), 1);
-        assert!(search_tracks(&client, &settings, "none_found", "track", 5).await["results"].as_array().unwrap().is_empty());
-        assert!(search_tracks(&client, &settings, "not_array", "track", 5).await["results"].as_array().unwrap().is_empty());
-        assert_eq!(search_tracks(&client, &settings, "radio", "lyrics", 5).await["results"][0]["matched_by"], "lyrics");
-        assert!(search_tracks(&client, &settings, "err_http", "all", 5).await["results"].as_array().unwrap().is_empty());
-        assert!(search_tracks(&client, &settings, "bad_json", "all", 5).await["results"].as_array().unwrap().is_empty());
+        assert_eq!(
+            search_tracks(&client, &settings, "fallback", "track", 5).await["results"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(
+            search_tracks(&client, &settings, "none_found", "track", 5).await["results"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            search_tracks(&client, &settings, "not_array", "track", 5).await["results"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            search_tracks(&client, &settings, "radio", "lyrics", 5).await["results"][0]
+                ["matched_by"],
+            "lyrics"
+        );
+        assert!(
+            search_tracks(&client, &settings, "err_http", "all", 5).await["results"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            search_tracks(&client, &settings, "bad_json", "all", 5).await["results"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
 
         // Network errors (closed local port)
         settings.shazam_base_url = "http://127.0.0.1:9".into();
         settings.itunes_base_url = "http://127.0.0.1:9".into();
         settings.lrclib_base_url = "http://127.0.0.1:9".into();
-        assert!(recognize_audio(&client, &settings, &wav1, Some("s.wav")).await.is_err());
+        assert!(recognize_audio(&client, &settings, &wav1, Some("s.wav"))
+            .await
+            .is_err());
         assert!(get_track_details(&client, &settings, "777").await.is_err());
-        assert_eq!(fetch_lyrics(&client, &settings, "A", "B", 2).await["found"], false);
+        assert_eq!(
+            fetch_lyrics(&client, &settings, "A", "B", 2).await["found"],
+            false
+        );
         assert!(itunes_search(&client, &settings, "q", 5).await.is_empty());
         assert!(lrclib_search(&client, &settings, "q", 5).await.is_empty());
-        assert!(get_top_charts(&client, &settings, "ee", 5).await["results"].as_array().unwrap().is_empty());
+        assert!(get_top_charts(&client, &settings, "ee", 5).await["results"]
+            .as_array()
+            .unwrap()
+            .is_empty());
 
         let _ = up_tx.send(());
         let _ = up_h.await;
@@ -1438,9 +1590,18 @@ mod tests {
         assert_eq!(fi["results"][0]["cover_url"], "https://img/600x600bb.png");
 
         // HTTP error ("gb"), bad JSON ("de"), missing entry ("lv")
-        assert!(get_top_charts(&client, &settings, "gb", 5).await["results"].as_array().unwrap().is_empty());
-        assert!(get_top_charts(&client, &settings, "de", 5).await["results"].as_array().unwrap().is_empty());
-        assert!(get_top_charts(&client, &settings, "lv", 5).await["results"].as_array().unwrap().is_empty());
+        assert!(get_top_charts(&client, &settings, "gb", 5).await["results"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        assert!(get_top_charts(&client, &settings, "de", 5).await["results"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        assert!(get_top_charts(&client, &settings, "lv", 5).await["results"]
+            .as_array()
+            .unwrap()
+            .is_empty());
 
         let _ = up_tx.send(());
         let _ = up_h.await;

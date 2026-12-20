@@ -1,8 +1,9 @@
 /**
  * Card list parser, mark-preserving editor, and gzip+base64url #cards= link codec.
- * Compatible with both UI cards and MCP import_cards format.
+ * Compatible with both UI cards (4×9 personal / 5×5 team) and MCP import_cards format.
  */
 
+import { normalizePatternForCard } from "./bingo.js";
 import { createCard, createEmptyCell } from "./storage.js";
 
 const FREE_RE = /^(?:free|свободно|бонус|star|пусто)$/i;
@@ -22,29 +23,21 @@ function splitArtistTitle(line) {
   return { artist: "", title: s, raw: s, is_free: false };
 }
 
-/**
- * Parse multiline, tab-separated (spreadsheet paste), or semicolon-separated song lists.
- * Preserves blank entries when lines are separated by newlines inside a grid.
- */
 export function parseSongList(text) {
   const clean = String(text || "").replace(/\r\n?/g, "\n").trimEnd();
   if (!clean) return [];
   return clean.split(/[\n\t;]/).map((s) => s.trim());
 }
 
-function cellTextKey(cell) {
+export function cellTextKey(cell) {
   if (!cell) return "";
   if (cell.is_free) return "FREE";
-  return (cell.raw || (cell.artist ? `${cell.artist} — ${cell.title}` : cell.title) || "").trim();
+  return (cell.raw || (cell.artist ? `${cell.artist} — ${cell.title}` : cell.title)).trim();
 }
 
-/**
- * Apply parsed song list to card, resizing if requested and preserving existing marks
- * for cells whose song text stays identical at the same index.
- */
 export function applySongListToCard(card, name, rows, cols, text) {
-  const r = Math.max(2, Math.min(8, parseInt(rows, 10) || card.rows || 5));
-  const c = Math.max(2, Math.min(8, parseInt(cols, 10) || card.cols || 5));
+  const r = Math.max(2, Math.min(9, parseInt(rows, 10) || card.rows));
+  const c = Math.max(2, Math.min(9, parseInt(cols, 10) || card.cols));
   const list = parseSongList(text);
   const size = r * c;
   if (list.length > size) {
@@ -59,7 +52,7 @@ export function applySongListToCard(card, name, rows, cols, text) {
       continue;
     }
     const parsed = splitArtistTitle(rawLine);
-    const prev = card.cells?.[i];
+    const prev = card.cells[i];
     const sameText = prev && cellTextKey(prev) === (parsed.is_free ? "FREE" : rawLine);
     nextCells.push({
       artist: parsed.artist,
@@ -70,14 +63,14 @@ export function applySongListToCard(card, name, rows, cols, text) {
     });
   }
 
-  const cleanName = String(name || card.name || "Карточка").trim().slice(0, 32) || "Карточка";
+  const cleanName = String(name).trim().slice(0, 32) || card.name;
   return {
     ...card,
     name: cleanName,
     rows: r,
     cols: c,
+    goal: normalizePatternForCard({ rows: r, cols: c }, card.goal),
     cells: nextCells,
-    customPattern: card.rows === r && card.cols === c ? card.customPattern || [] : [],
   };
 }
 
@@ -95,14 +88,14 @@ function base64UrlToBytes(str) {
   return bytes;
 }
 
-function exportDeckPayload(cards) {
+export function exportDeckPayload(cards) {
   return cards.slice(0, 16).map((card) => ({
     name: card.name,
     rows: card.rows,
     cols: card.cols,
-    songs: (card.cells || []).map((c) => cellTextKey(c)),
-    marks: (card.cells || []).map((c) => Boolean(c && (c.marked || c.is_free))),
-    pattern: Array.isArray(card.customPattern) ? card.customPattern : [],
+    songs: card.cells.map((c) => cellTextKey(c)),
+    marks: card.cells.map((c) => Boolean(c && (c.marked || c.is_free))),
+    goal: normalizePatternForCard(card, card.goal),
   }));
 }
 
@@ -111,7 +104,7 @@ export async function encodeCardsToHash(cards) {
     throw new Error("Нет карточек для создания ссылки.");
   }
   const payload = JSON.stringify(exportDeckPayload(cards));
-  const stream = new Blob([payload]).stream().pipeThrough(new CompressionStream("gzip"));
+  const stream = new Response(payload).body.pipeThrough(new CompressionStream("gzip"));
   const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
   if (bytes.length > 48000) {
     throw new Error("Слишком большой размер карточек для ссылки.");
@@ -119,12 +112,12 @@ export async function encodeCardsToHash(cards) {
   return `#cards=${bytesToBase64Url(bytes)}`;
 }
 
-function normalizeImportedCard(raw) {
+export function normalizeImportedCard(raw) {
   if (!raw || typeof raw !== "object") return null;
-  const rows = Math.max(2, Math.min(8, parseInt(raw.rows, 10) || 5));
-  const cols = Math.max(2, Math.min(8, parseInt(raw.cols, 10) || 5));
+  const rows = Math.max(2, Math.min(9, parseInt(raw.rows, 10) || 4));
+  const cols = Math.max(2, Math.min(9, parseInt(raw.cols, 10) || 9));
   const size = rows * cols;
-  const name = String(raw.name || "Карточка").trim().slice(0, 32) || "Карточка";
+  const name = String(raw.name || "").trim().slice(0, 32) || "Карточка";
 
   let cells = null;
   if (Array.isArray(raw.cells)) {
@@ -147,17 +140,7 @@ function normalizeImportedCard(raw) {
     return null;
   }
 
-  const card = createCard(name, rows, cols, cells);
-  const pat = Array.isArray(raw.customPattern)
-    ? raw.customPattern
-    : Array.isArray(raw.pattern)
-    ? raw.pattern
-    : [];
-  card.customPattern = pat.filter((n) => Number.isInteger(n) && n >= 0 && n < size);
-  return {
-    card,
-    goal: typeof raw.goal === "string" ? raw.goal : null,
-  };
+  return createCard(name, rows, cols, cells, raw.goal);
 }
 
 export async function decodeCardsFromHash(hash) {
@@ -169,7 +152,7 @@ export async function decodeCardsFromHash(hash) {
     throw new Error("Некорректная ссылка карточек.");
   }
   const bytes = base64UrlToBytes(encoded);
-  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  const stream = new Response(bytes).body.pipeThrough(new DecompressionStream("gzip"));
   const reader = stream.getReader();
   const chunks = [];
   let total = 0;
@@ -183,17 +166,23 @@ export async function decodeCardsFromHash(hash) {
     }
     chunks.push(value);
   }
-  const text = await new Blob(chunks).text();
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.length;
+  }
+  const text = new TextDecoder().decode(merged);
   const arr = JSON.parse(text);
   if (!Array.isArray(arr) || arr.length === 0 || arr.length > 16) {
     throw new Error("Неверный формат карточек.");
   }
-  const items = arr.map(normalizeImportedCard).filter(Boolean);
-  if (items.length === 0) {
+  const cards = arr.map(normalizeImportedCard).filter(Boolean);
+  if (cards.length === 0) {
     throw new Error("Не удалось прочитать карточки из ссылки.");
   }
   return {
-    cards: items.map((x) => x.card),
-    goal: items.find((x) => x.goal)?.goal || null,
+    cards,
+    goal: cards[0].goal,
   };
 }

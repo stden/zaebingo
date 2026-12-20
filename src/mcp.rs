@@ -17,18 +17,32 @@ use crate::shazam;
 
 const MAX_CARDS: usize = 16;
 const MIN_DIM: usize = 2;
-const MAX_DIM: usize = 8;
+const MAX_DIM: usize = 9;
 const MAX_SONG_LEN: usize = 150;
 
 pub fn build_rules_text(base_url: &str) -> String {
     let base = base_url.trim_end_matches('/');
     format!(
         "«Музыкальное ЗаеБинго» — музыкальная игра-шоу с бумажными карточками песен.\n\
-        • Как играть: вместо чисел на карточке написаны названия песен и исполнителей. Ведущий/диджей включает отрывки хитов в случайном порядке — услышав свою песню, отмечайте клетку. Shazam и подсказки друзей официально разрешены.\n\
-        • Форматы карточек: обычно выдаются печатные бланки 5×5 или 4×4 (личная карточка + общая на стол). На {base} можно: 1) сфотографировать бумажную карточку (AI-скан 2×2..8×8), 2) вставить список песен (через перенос строки, Tab или ';', «Свободно»/«FREE» для бонуса), 3) заполнить вручную, 4) передать ссылку #cards=... или JSON.\n\
-        • Выигрышные комбинации: 1 линия (строка/столбец/диагональ), Горизонталь, Вертикаль, Диагональ, 2 линии, 4 угла, Крест, Рамка, Вся карточка (блэкаут), Своя фигура.\n\
+        • Как играть: вместо чисел на карточке написаны песни (личная карточка 4×9 и командная 5×5). Ведущий/диджей ставит отрывки хитов в случайном порядке — услышали свой трек, отмечайте клетку. Shazam разрешён.\n\
+        • Официальные комбинации (4×9 личная, 10 призов): 1) Столбец — «Да, детка!» (4), 2) Центр D2–F3 — «В яблочко!» (3), 3) Ряд — «Бинго!» (2), 4) Всё поле — «Заебинго!» (1).\n\
+        • Официальные комбинации (5×5 командная, 3 приза): 1) Обе диагонали (X) — «Аллилуйя!» (2), 2) Всё поле — «Мы вынесли всех!» (1).\n\
         • Подключение MCP: {base}/mcp (инструменты import_cards, check_cards, get_rules, search_shazam, get_lyrics)."
     )
+}
+
+fn normalize_official_goal(rows: usize, cols: usize, goal_raw: Option<&str>) -> String {
+    let raw = goal_raw.unwrap_or("");
+    if rows == 5 && cols == 5 {
+        return match raw {
+            "full" | "all" => raw.to_string(),
+            _ => "cross".to_string(),
+        };
+    }
+    match raw {
+        "column" | "center" | "row" | "cross" | "full" | "all" => raw.to_string(),
+        _ => "column".to_string(),
+    }
 }
 
 fn clean_card_name(obj: &serde_json::Map<String, Value>) -> String {
@@ -50,7 +64,10 @@ pub fn encode_cards_hash_url(
         return Err("Поле cards должно быть массивом карточек.".to_string());
     };
     if arr.is_empty() || arr.len() > MAX_CARDS {
-        return Err(format!("Количество карточек должно быть от 1 до {}.", MAX_CARDS));
+        return Err(format!(
+            "Количество карточек должно быть от 1 до {}.",
+            MAX_CARDS
+        ));
     }
 
     let mut normalized = Vec::with_capacity(arr.len());
@@ -59,8 +76,8 @@ pub fn encode_cards_hash_url(
             return Err(format!("Карточка #{} должна быть JSON-объектом.", idx + 1));
         };
         let name = clean_card_name(obj);
-        let rows = obj.get("rows").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
-        let cols = obj.get("cols").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
+        let rows = obj.get("rows").and_then(|v| v.as_u64()).unwrap_or(4) as usize;
+        let cols = obj.get("cols").and_then(|v| v.as_u64()).unwrap_or(9) as usize;
         if !(MIN_DIM..=MAX_DIM).contains(&rows) || !(MIN_DIM..=MAX_DIM).contains(&cols) {
             return Err(format!(
                 "Размер сетки карточки «{}» должен быть от {}×{} до {}×{}.",
@@ -98,21 +115,7 @@ pub fn encode_cards_hash_url(
             songs.push(String::new());
         }
 
-        let goal = obj
-            .get("goal")
-            .and_then(|v| v.as_str())
-            .unwrap_or("line")
-            .to_string();
-        let pattern: Vec<usize> = obj
-            .get("pattern")
-            .and_then(|v| v.as_array())
-            .map(|p| {
-                p.iter()
-                    .filter_map(|x| x.as_u64().map(|n| n as usize))
-                    .filter(|&i| i < size)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let goal = normalize_official_goal(rows, cols, obj.get("goal").and_then(|v| v.as_str()));
 
         normalized.push(json!({
             "name": name,
@@ -121,7 +124,7 @@ pub fn encode_cards_hash_url(
             "songs": songs,
             "marks": vec![false; size],
             "goal": goal,
-            "pattern": pattern,
+            "pattern": [],
         }));
     }
 
@@ -130,9 +133,15 @@ pub fn encode_cards_hash_url(
     enc.write_all(&payload_json).expect("gzip write");
     let gz = enc.finish().expect("gzip finish");
     if gz.len() > 48_000 {
-        return Err("Слишком большой объём карточек для одной ссылки. Разделите на несколько.".to_string());
+        return Err(
+            "Слишком большой объём карточек для одной ссылки. Разделите на несколько.".to_string(),
+        );
     }
-    let url = format!("{}/#cards={}", base_url.trim_end_matches('/'), URL_SAFE_NO_PAD.encode(&gz));
+    let url = format!(
+        "{}/#cards={}",
+        base_url.trim_end_matches('/'),
+        URL_SAFE_NO_PAD.encode(&gz)
+    );
     Ok((url, normalized))
 }
 
@@ -154,79 +163,56 @@ fn is_free_label(raw: &str) -> bool {
     )
 }
 
-fn eval_goal_sets(rows: usize, cols: usize, goal: &str, pattern: &[usize]) -> Vec<(String, Vec<usize>)> {
-    let mut all_lines: Vec<(&str, String, Vec<usize>)> = Vec::new();
-    for r in 0..rows {
-        all_lines.push(("row", format!("Строка {}", r + 1), (0..cols).map(|c| r * cols + c).collect()));
-    }
-    for c in 0..cols {
-        all_lines.push(("col", format!("Столбец {}", c + 1), (0..rows).map(|r| r * cols + c).collect()));
-    }
-    if rows == cols {
-        all_lines.push(("diag", "Диагональ ↘".to_string(), (0..rows).map(|i| i * cols + i).collect()));
-        all_lines.push((
-            "diag",
-            "Диагональ ↙".to_string(),
-            (0..rows).map(|i| i * cols + (cols - 1 - i)).collect(),
-        ));
-    }
-
+fn eval_goal_sets(rows: usize, cols: usize, goal: &str) -> Vec<(String, Vec<usize>)> {
     match goal {
-        "row" => all_lines.into_iter().filter(|l| l.0 == "row").map(|l| (l.1, l.2)).collect(),
-        "column" | "col" => all_lines.into_iter().filter(|l| l.0 == "col").map(|l| (l.1, l.2)).collect(),
-        "diagonal" => all_lines.into_iter().filter(|l| l.0 == "diag").map(|l| (l.1, l.2)).collect(),
-        "corners" => vec![("4 угла".into(), vec![0, cols - 1, (rows - 1) * cols, rows * cols - 1])],
-        "cross" => {
-            let mut idxs = Vec::new();
-            if rows == cols {
-                for i in 0..rows {
-                    for p in [i * cols + i, i * cols + (cols - 1 - i)] {
-                        if !idxs.contains(&p) {
-                            idxs.push(p);
-                        }
-                    }
-                }
+        "row" => (0..rows)
+            .map(|r| {
+                (
+                    format!("Ряд {}", r + 1),
+                    (0..cols).map(|c| r * cols + c).collect(),
+                )
+            })
+            .collect(),
+        "center" => {
+            if rows >= 3 && cols >= 6 {
+                vec![(
+                    "Центр D2–F3".to_string(),
+                    vec![
+                        cols + 3,
+                        cols + 4,
+                        cols + 5,
+                        2 * cols + 3,
+                        2 * cols + 4,
+                        2 * cols + 5,
+                    ],
+                )]
             } else {
-                let mr = rows / 2;
-                let mc = cols / 2;
-                for c in 0..cols {
-                    idxs.push(mr * cols + c);
-                }
-                for r in 0..rows {
-                    let p = r * cols + mc;
-                    if !idxs.contains(&p) {
-                        idxs.push(p);
-                    }
-                }
-            }
-            vec![("Крест".into(), idxs)]
-        }
-        "border" | "frame" => {
-            let mut idxs = Vec::new();
-            for r in 0..rows {
-                for c in 0..cols {
-                    if r == 0 || r + 1 == rows || c == 0 || c + 1 == cols {
-                        idxs.push(r * cols + c);
-                    }
-                }
-            }
-            vec![("Рамка".into(), idxs)]
-        }
-        "all" | "full" => vec![("Вся карточка".into(), (0..rows * cols).collect())],
-        "custom" => {
-            let mut clean = Vec::new();
-            for &i in pattern {
-                if i < rows * cols && !clean.contains(&i) {
-                    clean.push(i);
-                }
-            }
-            if clean.is_empty() {
                 Vec::new()
-            } else {
-                vec![("Своя фигура".into(), clean)]
             }
         }
-        _ => all_lines.into_iter().map(|l| (l.1, l.2)).collect(),
+        "cross" => {
+            if rows == cols {
+                let indices: Vec<usize> = (0..rows * cols)
+                    .filter(|&i| {
+                        let r = i / cols;
+                        let c = i % cols;
+                        r == c || r + c == cols - 1
+                    })
+                    .collect();
+                vec![("Обе диагонали (Аллилуйя!)".to_string(), indices)]
+            } else {
+                Vec::new()
+            }
+        }
+        "all" | "full" => vec![("Всё поле".to_string(), (0..rows * cols).collect())],
+        _ => (0..cols)
+            .map(|c| {
+                (
+                    format!("Столбец {}", c + 1),
+                    (0..rows).map(|r| r * cols + c).collect(),
+                )
+            })
+            .collect(),
     }
 }
 
@@ -237,7 +223,6 @@ struct ParsedCheckCard {
     songs: Vec<String>,
     marks: Vec<bool>,
     goal: String,
-    pattern: Vec<usize>,
 }
 
 fn parse_card_for_check(idx: usize, item: &Value) -> Result<ParsedCheckCard, String> {
@@ -254,7 +239,10 @@ fn parse_card_for_check(idx: usize, item: &Value) -> Result<ParsedCheckCard, Str
             .map(Vec::len)
             .unwrap_or(0);
         if !(MIN_DIM..=MAX_DIM).contains(&r) || !(MIN_DIM..=MAX_DIM).contains(&c) {
-            return Err(format!("Размер сетки карточки «{}» должен быть от 2×2 до 8×8.", name));
+            return Err(format!(
+                "Размер сетки карточки «{}» должен быть от 2×2 до 9×9.",
+                name
+            ));
         }
         let mut flat = Vec::with_capacity(r * c);
         for row_val in grid {
@@ -262,22 +250,31 @@ fn parse_card_for_check(idx: usize, item: &Value) -> Result<ParsedCheckCard, Str
                 return Err(format!("Строка сетки в «{}» должна быть массивом.", name));
             };
             if row_arr.len() != c {
-                return Err(format!("Сетка карточки «{}» должна быть прямоугольной.", name));
+                return Err(format!(
+                    "Сетка карточки «{}» должна быть прямоугольной.",
+                    name
+                ));
             }
             for cell in row_arr {
                 let s = cell.as_str().unwrap_or("").trim();
                 if s.chars().count() > MAX_SONG_LEN {
-                    return Err(format!("Песня длиннее {} символов в карточке «{}».", MAX_SONG_LEN, name));
+                    return Err(format!(
+                        "Песня длиннее {} символов в карточке «{}».",
+                        MAX_SONG_LEN, name
+                    ));
                 }
                 flat.push(s.to_string());
             }
         }
         (r, c, flat)
     } else {
-        let r = obj.get("rows").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
-        let c = obj.get("cols").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
+        let r = obj.get("rows").and_then(|v| v.as_u64()).unwrap_or(4) as usize;
+        let c = obj.get("cols").and_then(|v| v.as_u64()).unwrap_or(9) as usize;
         if !(MIN_DIM..=MAX_DIM).contains(&r) || !(MIN_DIM..=MAX_DIM).contains(&c) {
-            return Err(format!("Размер сетки карточки «{}» должен быть от 2×2 до 8×8.", name));
+            return Err(format!(
+                "Размер сетки карточки «{}» должен быть от 2×2 до 9×9.",
+                name
+            ));
         }
         let Some(songs_val) = obj.get("songs").and_then(|v| v.as_array()) else {
             return Err(format!("У карточки «{}» укажите grid или songs.", name));
@@ -291,7 +288,10 @@ fn parse_card_for_check(idx: usize, item: &Value) -> Result<ParsedCheckCard, Str
             .map(|v| v.as_str().unwrap_or("").trim().to_string())
             .collect();
         if flat.iter().any(|s| s.chars().count() > MAX_SONG_LEN) {
-            return Err(format!("Песня длиннее {} символов в карточке «{}».", MAX_SONG_LEN, name));
+            return Err(format!(
+                "Песня длиннее {} символов в карточке «{}».",
+                MAX_SONG_LEN, name
+            ));
         }
         while flat.len() < size {
             flat.push(String::new());
@@ -319,22 +319,7 @@ fn parse_card_for_check(idx: usize, item: &Value) -> Result<ParsedCheckCard, Str
         }
     }
 
-    let goal = obj
-        .get("goal")
-        .and_then(|v| v.as_str())
-        .unwrap_or("line")
-        .to_string();
-    let pattern: Vec<usize> = obj
-        .get("pattern")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|x| x.as_u64())
-                .filter_map(|n| usize::try_from(n).ok().filter(|&p| (1..=size).contains(&p)))
-                .map(|p| p - 1)
-                .collect()
-        })
-        .unwrap_or_default();
+    let goal = normalize_official_goal(rows, cols, obj.get("goal").and_then(|v| v.as_str()));
 
     Ok(ParsedCheckCard {
         name,
@@ -343,7 +328,6 @@ fn parse_card_for_check(idx: usize, item: &Value) -> Result<ParsedCheckCard, Str
         songs,
         marks,
         goal,
-        pattern,
     })
 }
 
@@ -352,7 +336,10 @@ pub fn check_cards_logic(args: &Value) -> Result<Value, String> {
         return Err("Поле cards должно быть массивом карточек.".to_string());
     };
     if cards_arr.is_empty() || cards_arr.len() > MAX_CARDS {
-        return Err(format!("Количество карточек должно быть от 1 до {}.", MAX_CARDS));
+        return Err(format!(
+            "Количество карточек должно быть от 1 до {}.",
+            MAX_CARDS
+        ));
     }
 
     let mut parsed = Vec::with_capacity(cards_arr.len());
@@ -386,17 +373,13 @@ pub fn check_cards_logic(args: &Value) -> Result<Value, String> {
             }
         }
 
-        let sets = eval_goal_sets(card.rows, card.cols, &card.goal, &card.pattern);
+        let sets = eval_goal_sets(card.rows, card.cols, &card.goal);
         let mut completed = 0usize;
         let mut best_name: Option<String> = None;
         let mut best_missing: Vec<usize> = Vec::new();
 
         for (label, idxs) in &sets {
-            let missing: Vec<usize> = idxs
-                .iter()
-                .copied()
-                .filter(|&i| !card.marks[i])
-                .collect();
+            let missing: Vec<usize> = idxs.iter().copied().filter(|&i| !card.marks[i]).collect();
             if missing.is_empty() {
                 completed += 1;
             }
@@ -410,8 +393,7 @@ pub fn check_cards_logic(args: &Value) -> Result<Value, String> {
             }
         }
 
-        let needed = if card.goal == "two_lines" { 2 } else { 1 };
-        let won = !sets.is_empty() && completed >= needed;
+        let won = !sets.is_empty() && completed >= 1;
         let missing_json: Vec<Value> = best_missing
             .iter()
             .map(|&i| {
@@ -441,7 +423,7 @@ fn tools_schema() -> Value {
     json!([
         {
             "name": "import_cards",
-            "description": "Создаёт компактную ссылку #cards=... для мгновенного открытия распознанных или набранных карточек Музыкального ЗаеБинго.",
+            "description": "Создаёт компактную ссылку #cards=... для мгновенного открытия распознанных или набранных карточек ЗаеБинго (4×9 личная, 5×5 командная).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -453,11 +435,10 @@ fn tools_schema() -> Value {
                             "type": "object",
                             "properties": {
                                 "name": { "type": "string" },
-                                "rows": { "type": "integer", "minimum": 2, "maximum": 8 },
-                                "cols": { "type": "integer", "minimum": 2, "maximum": 8 },
+                                "rows": { "type": "integer", "minimum": 2, "maximum": 9 },
+                                "cols": { "type": "integer", "minimum": 2, "maximum": 9 },
                                 "songs": { "type": "array", "items": { "type": "string" } },
-                                "goal": { "type": "string" },
-                                "pattern": { "type": "array", "items": { "type": "integer" } }
+                                "goal": { "type": "string", "enum": ["column", "center", "row", "cross", "full"] }
                             },
                             "required": ["name", "rows", "cols", "songs"]
                         }
@@ -468,7 +449,7 @@ fn tools_schema() -> Value {
         },
         {
             "name": "check_cards",
-            "description": "Ищет песню по карточкам и вычисляет ближайшую к Бинго комбинацию (1-индексированные позиции marked и pattern).",
+            "description": "Ищет песню по карточкам и вычисляет ближайшую официальную комбинацию ЗаеБинго (4×9: column, center, row, full; командная 5×5: cross — «Аллилуйя!» и full — «Мы вынесли всех!»).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -485,7 +466,7 @@ fn tools_schema() -> Value {
         },
         {
             "name": "get_rules",
-            "description": "Возвращает правила Музыкального ЗаеБинго, форматы карточек и выигрышные комбинации.",
+            "description": "Возвращает официальные правила ЗаеБинго для личного (4×9) и командного (5×5) бланков.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -599,7 +580,8 @@ pub async fn handle_mcp_post(
                 }
                 "check_cards" => match check_cards_logic(&args) {
                     Ok(res) => {
-                        let pretty = serde_json::to_string_pretty(&res).expect("serialize check result");
+                        let pretty =
+                            serde_json::to_string_pretty(&res).expect("serialize check result");
                         rpc_ok(
                             id,
                             json!({
@@ -621,8 +603,10 @@ pub async fn handle_mcp_post(
                     }
                     let mode = args.get("mode").and_then(|v| v.as_str()).unwrap_or("all");
                     let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(8) as usize;
-                    let res = shazam::search_tracks(&state.http, &state.settings, q, mode, limit).await;
-                    let pretty = serde_json::to_string_pretty(&res).expect("serialize search result");
+                    let res =
+                        shazam::search_tracks(&state.http, &state.settings, q, mode, limit).await;
+                    let pretty =
+                        serde_json::to_string_pretty(&res).expect("serialize search result");
                     rpc_ok(
                         id,
                         json!({
@@ -643,7 +627,8 @@ pub async fn handle_mcp_post(
                     let artist = args.get("artist").and_then(|v| v.as_str()).unwrap_or("");
                     let res =
                         shazam::fetch_lyrics(&state.http, &state.settings, artist, title, 7).await;
-                    let pretty = serde_json::to_string_pretty(&res).expect("serialize lyrics result");
+                    let pretty =
+                        serde_json::to_string_pretty(&res).expect("serialize lyrics result");
                     rpc_ok(
                         id,
                         json!({
@@ -671,28 +656,45 @@ mod tests {
         assert!(encode_cards_hash_url(&json!("not-array"), base).is_err());
         assert!(encode_cards_hash_url(&json!([]), base).is_err());
         assert!(encode_cards_hash_url(&json!([1]), base).is_err());
-        assert!(encode_cards_hash_url(&json!([{ "name": "Bad", "rows": 1, "cols": 5, "songs": [] }]), base).is_err());
-        assert!(encode_cards_hash_url(&json!([{ "name": "NoSongs", "rows": 2, "cols": 2 }]), base).is_err());
-        assert!(encode_cards_hash_url(&json!([{ "name": "TooMany", "rows": 2, "cols": 2, "songs": ["1","2","3","4","5"] }]), base).is_err());
+        assert!(encode_cards_hash_url(
+            &json!([{ "name": "Bad", "rows": 1, "cols": 5, "songs": [] }]),
+            base
+        )
+        .is_err());
+        assert!(
+            encode_cards_hash_url(&json!([{ "name": "NoSongs", "rows": 2, "cols": 2 }]), base)
+                .is_err()
+        );
+        assert!(encode_cards_hash_url(
+            &json!([{ "name": "TooMany", "rows": 2, "cols": 2, "songs": ["1","2","3","4","5"] }]),
+            base
+        )
+        .is_err());
 
         let long_title = "x".repeat(151);
-        assert!(encode_cards_hash_url(&json!([{ "name": "Long", "rows": 2, "cols": 2, "songs": [long_title] }]), base).is_err());
+        assert!(encode_cards_hash_url(
+            &json!([{ "name": "Long", "rows": 2, "cols": 2, "songs": [long_title] }]),
+            base
+        )
+        .is_err());
 
         let mut rng: u64 = 0x9e37_79b9_7f4a_7c15;
         let huge_cards: Vec<Value> = (0..16)
             .map(|c| {
-                let songs: Vec<String> = (0..64)
+                let songs: Vec<String> = (0..81)
                     .map(|_| {
                         let mut s = String::with_capacity(140);
                         for _ in 0..140 {
-                            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                            rng = rng
+                                .wrapping_mul(6364136223846793005)
+                                .wrapping_add(1442695040888963407);
                             let ch = (((rng >> 32) % 90) as u8) + b'#';
                             s.push(ch as char);
                         }
                         s
                     })
                     .collect();
-                json!({ "name": format!("C{c}"), "rows": 8, "cols": 8, "songs": songs })
+                json!({ "name": format!("C{c}"), "rows": 9, "cols": 9, "songs": songs })
             })
             .collect();
         assert!(encode_cards_hash_url(&Value::Array(huge_cards), base).is_err());
@@ -700,20 +702,43 @@ mod tests {
         let (url, norm) = encode_cards_hash_url(
             &json!([
                 {
-                    "name": "Моя",
-                    "rows": 2,
-                    "cols": 2,
+                    "name": "Личная",
+                    "rows": 4,
+                    "cols": 9,
                     "songs": ["ABBA - Dancing Queen", "Кино - Группа крови", "FREE"],
-                    "goal": "custom",
-                    "pattern": [0, 3, 99]
+                    "goal": "center"
+                },
+                {
+                    "name": "Командная",
+                    "rows": 5,
+                    "cols": 5,
+                    "songs": ["Song 1"],
+                    "goal": "unknown_goal"
+                },
+                {
+                    "name": "Запасная",
+                    "rows": 4,
+                    "cols": 9,
+                    "songs": ["Song 2"],
+                    "goal": "unknown_goal"
+                },
+                {
+                    "name": "Командная Всё",
+                    "rows": 5,
+                    "cols": 5,
+                    "songs": ["Song 3"],
+                    "goal": "full"
                 }
             ]),
             "https://example.com/",
         )
         .unwrap();
         assert!(url.starts_with("https://example.com/#cards="));
-        assert_eq!(norm[0]["songs"].as_array().unwrap().len(), 4);
-        assert_eq!(norm[0]["pattern"], json!([0, 3]));
+        assert_eq!(norm[0]["songs"].as_array().unwrap().len(), 36);
+        assert_eq!(norm[0]["goal"], "center");
+        assert_eq!(norm[1]["goal"], "cross");
+        assert_eq!(norm[2]["goal"], "column");
+        assert_eq!(norm[3]["goal"], "full");
 
         let b64 = url.strip_prefix("https://example.com/#cards=").unwrap();
         let gz = URL_SAFE_NO_PAD.decode(b64).unwrap();
@@ -721,95 +746,131 @@ mod tests {
         let mut plain = String::new();
         dec.read_to_string(&mut plain).unwrap();
         let parsed: Value = serde_json::from_str(&plain).unwrap();
-        assert_eq!(parsed[0]["name"], "Моя");
+        assert_eq!(parsed[0]["name"], "Личная");
     }
 
     #[test]
-    fn test_check_cards_all_goals_and_validations() {
-        // Error branches
+    fn test_check_cards_official_goals_and_validations() {
         assert!(check_cards_logic(&json!({})).is_err());
         assert!(check_cards_logic(&json!({ "cards": [] })).is_err());
         assert!(check_cards_logic(&json!({ "cards": [1] })).is_err());
-        assert!(check_cards_logic(&json!({ "cards": [{ "name": "BadGrid", "grid": [["a"]] }] })).is_err());
-        assert!(check_cards_logic(&json!({ "cards": [{ "name": "BadRow", "grid": [["a", "b"], 1] }] })).is_err());
-        assert!(check_cards_logic(&json!({ "cards": [{ "name": "Ragged", "grid": [["a", "b"], ["c", "d", "e"]] }] })).is_err());
-        assert!(check_cards_logic(&json!({ "cards": [{ "name": "LongG", "grid": [["x".repeat(151), "b"], ["c", "d"]] }] })).is_err());
-        assert!(check_cards_logic(&json!({ "cards": [{ "name": "BadDim", "rows": 1, "cols": 5, "songs": [] }] })).is_err());
-        assert!(check_cards_logic(&json!({ "cards": [{ "name": "NoSongs", "rows": 2, "cols": 2 }] })).is_err());
+        assert!(
+            check_cards_logic(&json!({ "cards": [{ "name": "BadGrid", "grid": [["a"]] }] }))
+                .is_err()
+        );
+        assert!(check_cards_logic(
+            &json!({ "cards": [{ "name": "BadRow", "grid": [["a", "b"], 1] }] })
+        )
+        .is_err());
+        assert!(check_cards_logic(
+            &json!({ "cards": [{ "name": "Ragged", "grid": [["a", "b"], ["c", "d", "e"]] }] })
+        )
+        .is_err());
+        assert!(check_cards_logic(
+            &json!({ "cards": [{ "name": "LongG", "grid": [["x".repeat(151), "b"], ["c", "d"]] }] })
+        )
+        .is_err());
+        assert!(check_cards_logic(
+            &json!({ "cards": [{ "name": "BadDim", "rows": 1, "cols": 5, "songs": [] }] })
+        )
+        .is_err());
+        assert!(check_cards_logic(
+            &json!({ "cards": [{ "name": "NoSongs", "rows": 2, "cols": 2 }] })
+        )
+        .is_err());
         assert!(check_cards_logic(&json!({ "cards": [{ "name": "TooMany", "rows": 2, "cols": 2, "songs": ["1","2","3","4","5"] }] })).is_err());
         assert!(check_cards_logic(&json!({ "cards": [{ "name": "LongS", "rows": 2, "cols": 2, "songs": ["y".repeat(151)] }] })).is_err());
 
-        // Valid grid + query + marked + FREE + nearest
         let res = check_cards_logic(&json!({
             "query": "ёлка!",
             "cards": [
                 {
-                    "name": "Стол 1",
+                    "name": "Столбец",
                     "grid": [
                         ["Ёлка — Прованс", "ABBA - Dancing Queen"],
                         ["Кино - Группа крови", "Свободно"]
                     ],
-                    "marked": [1, 99, "skip"],
-                    "goal": "row"
+                    "marked": [2, 99, "skip"],
+                    "goal": "column"
                 },
                 {
                     "name": "Список",
-                    "rows": 2,
-                    "cols": 2,
+                    "rows": 5,
+                    "cols": 5,
                     "songs": ["Жуки — Батарейка"],
-                    "marks": [true, false],
-                    "goal": "two_lines"
+                    "marks": [true, false]
                 }
             ]
         }))
         .unwrap();
         assert_eq!(res["matches"].as_array().unwrap().len(), 1);
         assert_eq!(res["matches"][0]["position"], 1);
-        assert_eq!(res["progress"][0]["won"], false);
+        assert_eq!(res["matches"][0]["marked"], false);
+        assert_eq!(res["progress"][0]["won"], true);
         assert_eq!(res["progress"][1]["won"], false);
 
-        // Cover every goal evaluator variant cleanly
-        assert_eq!(eval_goal_sets(3, 3, "row", &[]).len(), 3);
-        assert_eq!(eval_goal_sets(3, 3, "column", &[]).len(), 3);
-        assert_eq!(eval_goal_sets(3, 3, "diagonal", &[]).len(), 2);
-        assert_eq!(eval_goal_sets(2, 3, "diagonal", &[]).len(), 0);
-        assert_eq!(eval_goal_sets(3, 3, "corners", &[])[0].1, vec![0, 2, 6, 8]);
-        assert_eq!(eval_goal_sets(3, 3, "cross", &[])[0].1.len(), 5);
-        assert_eq!(eval_goal_sets(2, 3, "cross", &[])[0].1.len(), 4);
-        assert_eq!(eval_goal_sets(3, 3, "border", &[])[0].1.len(), 8);
-        assert_eq!(eval_goal_sets(2, 2, "all", &[])[0].1, vec![0, 1, 2, 3]);
-        assert!(eval_goal_sets(2, 2, "custom", &[]).is_empty());
-        assert_eq!(eval_goal_sets(2, 2, "custom", &[0, 0, 3, 9])[0].1, vec![0, 3]);
+        assert_eq!(eval_goal_sets(4, 9, "column").len(), 9);
+        assert_eq!(
+            eval_goal_sets(4, 9, "center")[0].1,
+            vec![12, 13, 14, 21, 22, 23]
+        );
+        assert!(eval_goal_sets(2, 2, "center").is_empty());
+        assert_eq!(eval_goal_sets(4, 9, "row").len(), 4);
+        let cross = eval_goal_sets(5, 5, "cross");
+        assert_eq!(cross.len(), 1);
+        assert_eq!(cross[0].1, vec![0, 4, 6, 8, 12, 16, 18, 20, 24]);
+        assert!(eval_goal_sets(4, 9, "cross").is_empty());
+        assert_eq!(eval_goal_sets(4, 9, "full")[0].1.len(), 36);
 
-        // Won card via custom 1-based pattern and empty custom card (missing nearest)
-        let custom_res = check_cards_logic(&json!({
+        let team_cross_win = check_cards_logic(&json!({
             "cards": [
                 {
-                    "name": "Победа",
-                    "grid": [["A", "B"], ["C", "D"]],
-                    "marked": [1, 4],
-                    "goal": "custom",
-                    "pattern": [1, 4, 99]
+                    "name": "Командная",
+                    "rows": 5,
+                    "cols": 5,
+                    "songs": (1..=25).map(|n| format!("Song {n}")).collect::<Vec<_>>(),
+                    "marked": [1, 5, 7, 9, 13, 17, 19, 21, 25],
+                    "goal": "cross"
                 },
                 {
-                    "name": "Пустая",
-                    "rows": 2,
-                    "cols": 3,
-                    "songs": ["A", "B", "C", "D", "E", "F"],
-                    "goal": "diagonal"
+                    "name": "Командная Всё",
+                    "rows": 5,
+                    "cols": 5,
+                    "songs": (1..=25).map(|n| format!("Track {n}")).collect::<Vec<_>>(),
+                    "marked": [1],
+                    "goal": "full"
                 }
             ]
         }))
         .unwrap();
-        assert_eq!(custom_res["progress"][0]["won"], true);
-        assert_eq!(custom_res["progress"][1]["won"], false);
-        assert_eq!(custom_res["progress"][1]["nearest"], Value::Null);
+        assert_eq!(team_cross_win["progress"][0]["won"], true);
+        assert_eq!(
+            team_cross_win["progress"][0]["nearest"],
+            "Обе диагонали (Аллилуйя!)"
+        );
+        assert_eq!(team_cross_win["progress"][1]["won"], false);
+        assert_eq!(team_cross_win["progress"][1]["nearest"], "Всё поле");
+
+        let empty_center = check_cards_logic(&json!({
+            "cards": [{
+                "name": "Маленькая",
+                "rows": 2,
+                "cols": 3,
+                "songs": ["A", "B", "C", "D", "E", "F"],
+                "goal": "center"
+            }]
+        }))
+        .unwrap();
+        assert_eq!(empty_center["progress"][0]["won"], false);
+        assert_eq!(empty_center["progress"][0]["nearest"], Value::Null);
     }
 
     #[test]
     fn test_rules_and_tools_schema() {
         let rules = build_rules_text("https://example.com/");
-        assert!(rules.contains("ЗаеБинго"));
+        assert!(rules.contains("Да, детка!"));
+        assert!(rules.contains("Обе диагонали (X)"));
+        assert!(rules.contains("Аллилуйя!"));
         assert!(rules.contains("https://example.com/mcp"));
         assert_eq!(tools_schema().as_array().unwrap().len(), 5);
     }

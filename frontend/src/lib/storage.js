@@ -1,11 +1,14 @@
 /**
- * LocalStorage persistence for cards, Shazam library, favorites, settings, and PIN.
+ * LocalStorage persistence for official 4×9 personal & 5×5 team cards,
+ * Shazam library, favorites, settings, and PIN.
  */
+
+import { normalizePatternForCard } from "./bingo.js";
 
 const STORAGE_KEY = "zaebingo_state_v1";
 const PIN_KEY = "zaebingo_pin_v1";
 
-export const DEMO_SONGS_5X5 = [
+export const DEMO_SONGS = [
   ["Руки Вверх", "Крошка моя"],
   ["ABBA", "Dancing Queen"],
   ["Звери", "Районы-кварталы"],
@@ -18,7 +21,7 @@ export const DEMO_SONGS_5X5 = [
   ["Dua Lipa", "Levitating"],
   ["Ленинград", "Экспонат"],
   ["Whitney Houston", "I Wanna Dance with Somebody"],
-  ["FREE", ""],
+  ["Ласковый Май", "Белые розы"],
   ["The Weeknd", "Blinding Lights"],
   ["Дискотека Авария", "Новогодняя"],
   ["Boney M.", "Rasputin"],
@@ -30,7 +33,18 @@ export const DEMO_SONGS_5X5 = [
   ["A-ha", "Take On Me"],
   ["Zivert", "Life"],
   ["Backstreet Boys", "I Want It That Way"],
-  ["Моргенштерн", "Cadillac"],
+  ["Земфира", "Ариведерчи"],
+  ["Michael Jackson", "Billie Jean"],
+  ["Би-2", "Полковнику никто не пишет"],
+  ["Madonna", "Hung Up"],
+  ["Валерий Меладзе", "Салют, Вера"],
+  ["a-ha", "The Sun Always Shines on T.V."],
+  ["Верка Сердючка", "Всё будет хорошо"],
+  ["Roxette", "The Look"],
+  ["Мумий Тролль", "Владивосток 2000"],
+  ["Bon Jovi", "It's My Life"],
+  ["Ёлка", "Прованс"],
+  ["Depeche Mode", "Enjoy the Silence"],
 ];
 
 export function createEmptyCell(isFree = false) {
@@ -43,7 +57,7 @@ export function createEmptyCell(isFree = false) {
   };
 }
 
-export function createCard(name, rows = 5, cols = 5, cells = null) {
+export function createCard(name, rows = 4, cols = 9, cells = null, goal = null) {
   const total = rows * cols;
   const list = [];
   for (let i = 0; i < total; i++) {
@@ -58,8 +72,7 @@ export function createCard(name, rows = 5, cols = 5, cells = null) {
         is_free: isFree,
       });
     } else {
-      const isCenter = rows === 5 && cols === 5 && i === 12;
-      list.push(createEmptyCell(isCenter));
+      list.push(createEmptyCell(false));
     }
   }
   return {
@@ -67,18 +80,20 @@ export function createCard(name, rows = 5, cols = 5, cells = null) {
     name,
     rows,
     cols,
+    goal: normalizePatternForCard({ rows, cols }, goal),
     cells: list,
   };
 }
 
-export function buildDemoCells() {
-  return DEMO_SONGS_5X5.map(([a, b], idx) => {
-    if (a === "FREE") return createEmptyCell(true);
+export function buildDemoCells(rows = 4, cols = 9) {
+  const total = rows * cols;
+  return Array.from({ length: total }, (_, idx) => {
+    const [artist, title] = DEMO_SONGS[idx % DEMO_SONGS.length];
     return {
-      artist: a,
-      title: b,
-      raw: `${a} — ${b}`,
-      marked: idx === 12,
+      artist,
+      title,
+      raw: `${artist} — ${title}`,
+      marked: false,
       is_free: false,
     };
   });
@@ -88,13 +103,13 @@ function defaultState() {
   return {
     activeCardId: null,
     cards: [
-      createCard("Личная", 5, 5),
-      createCard("Командная", 5, 5),
+      createCard("Личная 4×9", 4, 9, null, "column"),
+      createCard("Командная 5×5", 5, 5, null, "cross"),
     ],
-    pattern: "line",
+    pattern: "column",
     autoMark: false,
     autoIntervalSec: 12,
-    library: [], // Array of shazamed tracks
+    library: [],
     celebratedKeys: [],
   };
 }
@@ -113,9 +128,17 @@ export function loadState() {
       s.activeCardId = s.cards[0].id;
       return s;
     }
+    const cards = parsed.cards.map((c) => {
+      const card = {
+        ...c,
+        goal: normalizePatternForCard(c, c.goal || parsed.pattern),
+      };
+      return card;
+    });
     const s = {
       ...defaultState(),
       ...parsed,
+      cards,
       library: Array.isArray(parsed.library) ? parsed.library : [],
       celebratedKeys: Array.isArray(parsed.celebratedKeys) ? parsed.celebratedKeys : [],
     };
@@ -166,9 +189,9 @@ export function upsertLibraryTrack(state, track, matchedCount = 0) {
     const updated = {
       ...prev,
       ...track,
-      lyrics: (track.lyrics && track.lyrics.length ? track.lyrics : prev.lyrics) || [],
-      preview_url: track.preview_url || prev.preview_url || null,
-      cover_url: track.cover_url || prev.cover_url || null,
+      lyrics: track.lyrics && track.lyrics.length ? track.lyrics : prev.lyrics,
+      preview_url: track.preview_url || prev.preview_url,
+      cover_url: track.cover_url || prev.cover_url,
       favorite: Boolean(prev.favorite),
       timestamp: now,
       matchedCount,

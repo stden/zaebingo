@@ -1,6 +1,5 @@
 /**
  * Bilingual Russian/Latin normalization, transliteration, and fuzzy song matching.
- * Mirrors backend/matcher.py.
  */
 
 const CYR_TO_LAT = {
@@ -65,8 +64,6 @@ function tokenSet(s) {
 }
 
 function levenshteinRatio(a, b) {
-  if (!a.length && !b.length) return 1;
-  if (!a.length || !b.length) return 0;
   const m = a.length;
   const n = b.length;
   let prev = new Array(n + 1);
@@ -83,8 +80,7 @@ function levenshteinRatio(a, b) {
     prev = curr;
     curr = tmp;
   }
-  const dist = prev[n];
-  return 1 - dist / Math.max(m, n);
+  return 1 - prev[n] / Math.max(m, n);
 }
 
 function pairScore(a, b) {
@@ -92,7 +88,7 @@ function pairScore(a, b) {
   if (a === b) return 1;
 
   const [shortStr, longStr] = a.length <= b.length ? [a, b] : [b, a];
-  if (shortStr.length >= 4 && (` ${longStr} `).includes(` ${shortStr} `)) {
+  if (shortStr.length >= 4 && ` ${longStr} `.includes(` ${shortStr} `)) {
     return Math.max(0.86, Math.min(0.97, 0.8 + 0.17 * (shortStr.length / longStr.length)));
   }
   if (shortStr.length >= 3 && longStr.includes(shortStr)) {
@@ -128,8 +124,7 @@ function pairScore(a, b) {
     }
   }
 
-  const seq = levenshteinRatio(a, b);
-  return Math.max(seq, tokenScore);
+  return Math.max(levenshteinRatio(a, b), tokenScore);
 }
 
 export function matchScore(queryTitle, queryArtist, cellTitle, cellArtist) {
@@ -174,18 +169,24 @@ export function matchScore(queryTitle, queryArtist, cellTitle, cellArtist) {
 }
 
 export function cellCoord(row, col) {
-  const letters = "ABCDEFGH";
+  const letters = "ABCDEFGHI";
   return `${letters[col] || col + 1}${row + 1}`;
+}
+
+function readCellFields(cell) {
+  return {
+    text: (cell.title || cell.raw).trim(),
+    artist: cell.artist.trim(),
+  };
 }
 
 export function findMatchesAcrossCards(cards, queryTitle, queryArtist = "", threshold = 0.62) {
   const matches = [];
   for (const card of cards) {
-    const cols = card.cols || 5;
-    (card.cells || []).forEach((cell, idx) => {
+    const cols = card.cols;
+    card.cells.forEach((cell, idx) => {
       if (cell.is_free) return;
-      const text = (cell.title || cell.raw || "").trim();
-      const artist = (cell.artist || "").trim();
+      const { text, artist } = readCellFields(cell);
       if (!text && !artist) return;
       const score = matchScore(queryTitle, queryArtist, text, artist);
       if (score >= threshold) {
@@ -213,19 +214,15 @@ export function searchCardsLocal(cards, query) {
   if (!qNorm) return [];
   const matches = [];
   for (const card of cards) {
-    const cols = card.cols || 5;
-    (card.cells || []).forEach((cell, idx) => {
+    const cols = card.cols;
+    card.cells.forEach((cell, idx) => {
       if (cell.is_free) return;
-      const text = (cell.title || cell.raw || "").trim();
-      const artist = (cell.artist || "").trim();
+      const { text, artist } = readCellFields(cell);
       if (!text && !artist) return;
       const combined = normalizePhonetic(`${artist} ${text}`);
-      let score = 0;
-      if (combined.includes(qNorm)) {
-        score = Math.min(1, 0.85 + 0.15 * (qNorm.length / Math.max(combined.length, 1)));
-      } else {
-        score = matchScore(query, "", text, artist);
-      }
+      const score = combined.includes(qNorm)
+        ? Math.min(1, 0.85 + 0.15 * (qNorm.length / combined.length))
+        : matchScore(query, "", text, artist);
       if (score >= 0.56) {
         const row = Math.floor(idx / cols);
         const col = idx % cols;

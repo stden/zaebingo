@@ -1,5 +1,6 @@
 pub mod app;
 pub mod config;
+pub mod db;
 pub mod mcp;
 pub mod ocr;
 pub mod shazam;
@@ -34,9 +35,8 @@ pub async fn run_cli() {
 }
 
 async fn shutdown_signal() {
-    let mut sigterm =
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .expect("failed to install SIGTERM handler");
+    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .expect("failed to install SIGTERM handler");
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {},
         _ = sigterm.recv() => {},

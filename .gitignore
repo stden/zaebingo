@@ -1,6 +1,7 @@
 target/
 bin/
 data/
+static/
 *.db
 *.db-wal
 *.db-shm
@@ -8,3 +9,5 @@ data/
 .env.*
 *.log
 tmp/
+frontend/node_modules/
+frontend/coverage/

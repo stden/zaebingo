@@ -11,7 +11,7 @@ async fn test_binary_starts_serves_health_and_shuts_down_on_sigterm() {
     let bin = env!("CARGO_BIN_EXE_zb-server");
     let mut child = Command::new(bin)
         .env("BIND_ADDR", format!("127.0.0.1:{port}"))
-        .env("ZAEBINGO_DB_PATH", "/tmp/zb-e2e-none.db")
+        .env("DATABASE_URL", "")
         .env("ZAEBINGO_PIN", "123456")
         .env("OPENAI_API_KEY", "")
         .stdin(Stdio::null())
@@ -43,7 +43,11 @@ async fn test_binary_starts_serves_health_and_shuts_down_on_sigterm() {
     assert!(kill_status.success());
 
     let exit_status = child.wait().expect("wait child");
-    assert!(exit_status.success(), "expected clean exit 0, got {:?}", exit_status);
+    assert!(
+        exit_status.success(),
+        "expected clean exit 0, got {:?}",
+        exit_status
+    );
 }
 
 #[tokio::test]
@@ -55,7 +59,7 @@ async fn test_binary_shuts_down_cleanly_on_sigint() {
     let bin = env!("CARGO_BIN_EXE_zb-server");
     let mut child = Command::new(bin)
         .env("BIND_ADDR", format!("127.0.0.1:{port}"))
-        .env("ZAEBINGO_DB_PATH", "/tmp/zb-e2e-none.db")
+        .env("DATABASE_URL", "")
         .env("ZAEBINGO_PIN", "")
         .env("OPENAI_API_KEY", "")
         .stdin(Stdio::null())
@@ -76,7 +80,15 @@ async fn test_binary_shuts_down_cleanly_on_sigint() {
     }
 
     let pid = child.id().to_string();
-    assert!(Command::new("kill").args(["-INT", &pid]).status().unwrap().success());
+    assert!(Command::new("kill")
+        .args(["-INT", &pid])
+        .status()
+        .unwrap()
+        .success());
     let exit_status = child.wait().expect("wait child");
-    assert!(exit_status.success(), "expected clean exit 0 on SIGINT, got {:?}", exit_status);
+    assert!(
+        exit_status.success(),
+        "expected clean exit 0 on SIGINT, got {:?}",
+        exit_status
+    );
 }

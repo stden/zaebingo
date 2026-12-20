@@ -21,7 +21,6 @@ function pickMimeType() {
 }
 
 function extForMime(mime) {
-  if (!mime) return "webm";
   if (mime.includes("mp4")) return "m4a";
   if (mime.includes("ogg")) return "ogg";
   return "webm";
@@ -66,11 +65,10 @@ export class AudioRecorderController {
     this.stream = stream;
     this.chunks = [];
 
-    // Live audio level meter + silence check
     let maxPeak = 0;
     let sawAnalyser = false;
     try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const AudioCtx = window.AudioContext || /** @type {any} */ (window).webkitAudioContext;
       if (AudioCtx) {
         this.audioCtx = new AudioCtx();
         const src = this.audioCtx.createMediaStreamSource(stream);
@@ -85,7 +83,7 @@ export class AudioRecorderController {
           const bars = [];
           const step = Math.max(1, Math.floor(buf.length / 10));
           for (let i = 0; i < 10; i++) {
-            const raw = buf[i * step] || 0;
+            const raw = buf[i * step];
             if (raw > maxPeak) maxPeak = raw;
             bars.push(Math.min(1, raw / 220));
           }
@@ -149,16 +147,12 @@ export class AudioRecorderController {
       clearTimeout(this.timerId);
       this.timerId = null;
     }
-    if (this._resolveStop) {
-      const fn = this._resolveStop;
-      this._resolveStop = null;
-      fn();
-    }
+    const fn = this._resolveStop;
+    this._resolveStop = null;
+    fn();
   }
 
   cancel() {
-    if (this.timerId) clearTimeout(this.timerId);
-    if (this.countdownId) clearInterval(this.countdownId);
     this.chunks = [];
     if (this.mediaRecorder && this.mediaRecorder.state !== "inactive") {
       try {

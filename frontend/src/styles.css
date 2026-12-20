@@ -52,7 +52,7 @@ button {
   display: flex;
   flex-direction: column;
   min-height: 100dvh;
-  max-width: 780px;
+  max-width: 920px;
   margin: 0 auto;
   padding-bottom: calc(136px + env(safe-area-inset-bottom));
 }
@@ -313,10 +313,20 @@ button {
   padding: 10px 8px 16px;
 }
 
+.bingo-grid-wrap {
+  width: 100%;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
 .bingo-grid {
   display: grid;
   grid-template-columns: repeat(var(--cols, 5), minmax(0, 1fr));
   gap: 5px;
+}
+
+.bingo-grid.grid-wide {
+  grid-template-columns: repeat(var(--cols, 9), minmax(90px, 1fr));
 }
 
 .cell {
@@ -378,6 +388,11 @@ button {
 .cell.empty {
   opacity: 0.45;
   border-style: dashed;
+}
+
+.cell.official-zone {
+  background: linear-gradient(180deg, rgba(124, 58, 237, 0.22), rgba(21, 19, 38, 0.94));
+  border-color: rgba(167, 139, 250, 0.44);
 }
 
 .cell.free {
@@ -596,7 +611,7 @@ button {
   bottom: 0;
   left: 50%;
   transform: translateX(-50%);
-  width: min(100%, 780px);
+  width: min(100%, 920px);
   z-index: 25;
   background: rgba(11, 10, 20, 0.96);
   backdrop-filter: blur(14px);
@@ -1384,33 +1399,35 @@ button {
   margin-bottom: 5px;
 }
 
-/* Custom pattern selector, closest lines & karaoke lyrics */
-.custom-pattern-wrap {
-  margin-top: 4px;
+/* Official zone badges, closest lines, PDF buttons & karaoke lyrics */
+.preset-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
-.custom-pattern-grid {
-  display: grid;
-  grid-template-columns: repeat(var(--cols, 5), minmax(0, 1fr));
-  gap: 5px;
-  margin-top: 6px;
-}
-
-.cp-cell {
-  border: 1px solid var(--border);
+.rules-card {
   background: var(--surface-2);
-  color: var(--muted);
-  border-radius: 7px;
-  padding: 7px 2px;
-  font-size: 11px;
-  font-weight: 700;
-  text-align: center;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.45;
 }
 
-.cp-cell.active {
-  border-color: var(--gold);
-  background: rgba(255, 209, 102, 0.24);
+.rules-card h4 {
+  margin: 0 0 6px;
   color: var(--gold);
+  font-size: 13.5px;
+}
+
+.rules-card ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.rules-card li {
+  margin-bottom: 4px;
 }
 
 .closest-item {

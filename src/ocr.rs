@@ -11,7 +11,7 @@ use crate::config::Settings;
 
 const MAX_IMAGE_SIDE: u32 = 2048;
 const MIN_GRID: usize = 2;
-const MAX_GRID: usize = 8;
+const MAX_GRID: usize = 9;
 
 pub fn prepare_jpeg(image_bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), String> {
     if image_bytes.is_empty() {
@@ -49,7 +49,7 @@ pub fn build_prompt(rows_hint: Option<usize>, cols_hint: Option<usize>) -> Strin
     format!(
         "You are an expert OCR assistant for a music bingo game («Музыкальное ЗаеБинго»). \
         The image shows a paper or digital bingo card containing a rectangular grid of songs \
-        (Russian, Estonian, English, or international pop/rock/retro hits). \
+        (commonly 4x9 personal or 5x5 team cards, Russian/Estonian/English/international hits). \
         {}Carefully detect the exact grid dimensions (rows x cols) and read EVERY cell row by row, \
         top to bottom, left to right (row 0..rows-1, col 0..cols-1). \
         Ignore decorative headers, logos, borders, table numbers, or QR codes outside the song grid. \
@@ -101,8 +101,14 @@ pub fn normalize_ocr_payload(
         .max()
         .unwrap_or(0) as usize;
 
-    let reported_rows = raw_payload.get("rows").and_then(|v| v.as_u64()).map(|n| n as usize);
-    let reported_cols = raw_payload.get("cols").and_then(|v| v.as_u64()).map(|n| n as usize);
+    let reported_rows = raw_payload
+        .get("rows")
+        .and_then(|v| v.as_u64())
+        .map(|n| n as usize);
+    let reported_cols = raw_payload
+        .get("cols")
+        .and_then(|v| v.as_u64())
+        .map(|n| n as usize);
     let rows = clamp_dim(rows_hint.or(reported_rows).or(Some(max_row + 1)), 5);
     let cols = clamp_dim(cols_hint.or(reported_cols).or(Some(max_col + 1)), 5);
 
@@ -202,7 +208,11 @@ pub fn normalize_ocr_payload(
             if is_free && title.is_empty() {
                 title = "FREE".to_string();
                 artist.clear();
-                raw = if raw.is_empty() { "FREE".to_string() } else { raw };
+                raw = if raw.is_empty() {
+                    "FREE".to_string()
+                } else {
+                    raw
+                };
             }
 
             cells_out.push(json!({
@@ -285,7 +295,12 @@ async fn call_openai_vision(
             .ok()
             .and_then(|v| v.get("error")?.get("message")?.as_str().map(str::to_string))
             .unwrap_or_else(|| text.chars().take(180).collect());
-        return Err(format!("HTTP {} от OpenAI ({}): {}", status.as_u16(), model, brief));
+        return Err(format!(
+            "HTTP {} от OpenAI ({}): {}",
+            status.as_u16(),
+            model,
+            brief
+        ));
     }
 
     let data: Value = resp
@@ -297,8 +312,9 @@ async fn call_openai_vision(
         .and_then(|v| v.as_str())
         .ok_or_else(|| "Пустой ответ от модели распознавания.".to_string())?;
 
-    let parsed: Value = serde_json::from_str(content)
-        .map_err(|_| "Модель вернула некорректный JSON. Попробуйте сделать фото чётче.".to_string())?;
+    let parsed: Value = serde_json::from_str(content).map_err(|_| {
+        "Модель вернула некорректный JSON. Попробуйте сделать фото чётче.".to_string()
+    })?;
     if !parsed.is_object() {
         return Err("Ожидался JSON-объект от модели распознавания.".to_string());
     }
@@ -362,7 +378,9 @@ pub async fn scan_bingo_card(
     };
 
     let mut result = normalize_ocr_payload(&parsed, r_hint, c_hint)?;
-    let obj = result.as_object_mut().expect("normalized payload is object");
+    let obj = result
+        .as_object_mut()
+        .expect("normalized payload is object");
     obj.insert("model".to_string(), json!(used_model));
     obj.insert("image_size".to_string(), json!({ "width": w, "height": h }));
     Ok(result)
@@ -459,13 +477,21 @@ mod tests {
 
     #[test]
     fn test_normalize_ocr_rejects_empty() {
-        assert!(normalize_ocr_payload(&json!({ "rows": 5, "cols": 5, "cells": [] }), None, None).is_err());
+        assert!(
+            normalize_ocr_payload(&json!({ "rows": 5, "cols": 5, "cells": [] }), None, None)
+                .is_err()
+        );
         assert!(normalize_ocr_payload(&json!({}), None, None).is_err());
     }
 
     async fn spawn_mock_openai(
         mode: &'static str,
-    ) -> (String, Arc<AtomicUsize>, tokio::sync::oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
+    ) -> (
+        String,
+        Arc<AtomicUsize>,
+        tokio::sync::oneshot::Sender<()>,
+        tokio::task::JoinHandle<()>,
+    ) {
         let hits = Arc::new(AtomicUsize::new(0));
         let app = Router::new()
             .route(
@@ -560,7 +586,9 @@ mod tests {
 
         let mut s = Settings::load();
         s.openai_api_key.clear();
-        assert!(scan_bingo_card(&client, &s, &png, None, None).await.is_err());
+        assert!(scan_bingo_card(&client, &s, &png, None, None)
+            .await
+            .is_err());
 
         // Fallback model succeeds after primary 400 JSON error
         let (url, hits, tx, h) = spawn_mock_openai("fallback").await;
@@ -568,7 +596,9 @@ mod tests {
         s.openai_base_url = url;
         s.openai_vision_model = "gpt-4.1".into();
         s.openai_vision_fallback_model = "gpt-4o".into();
-        let res = scan_bingo_card(&client, &s, &png, Some(2), Some(2)).await.unwrap();
+        let res = scan_bingo_card(&client, &s, &png, Some(2), Some(2))
+            .await
+            .unwrap();
         assert_eq!(hits.load(Ordering::SeqCst), 2);
         assert_eq!(res["model"], "gpt-4o");
         let _ = tx.send(());
@@ -589,13 +619,20 @@ mod tests {
         ] {
             let (u, _, tx_m, h_m) = spawn_mock_openai(mode).await;
             s.openai_base_url = u;
-            assert!(scan_bingo_card(&client, &s, &png, None, None).await.is_err(), "mode={mode}");
+            assert!(
+                scan_bingo_card(&client, &s, &png, None, None)
+                    .await
+                    .is_err(),
+                "mode={mode}"
+            );
             let _ = tx_m.send(());
             let _ = h_m.await;
         }
 
         // Network failure (closed local port)
         s.openai_base_url = "http://127.0.0.1:9".into();
-        assert!(scan_bingo_card(&client, &s, &png, None, None).await.is_err());
+        assert!(scan_bingo_card(&client, &s, &png, None, None)
+            .await
+            .is_err());
     }
 }

@@ -1,18 +1,17 @@
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
-use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use rusqlite::Connection;
 use serde_json::json;
 use subtle::ConstantTimeEq;
 
 #[derive(Clone, Debug)]
 pub struct Settings {
+    pub database_url: String,
     pub openai_api_key: String,
     pub openai_vision_model: String,
     pub openai_vision_fallback_model: String,
@@ -25,7 +24,6 @@ pub struct Settings {
     pub zaebingo_pin: String,
     pub public_base_url: String,
     pub brand_name: String,
-    pub db_path: String,
     pub max_upload_bytes: usize,
     pub bind_addr: String,
     pub static_dir: String,
@@ -33,22 +31,48 @@ pub struct Settings {
 
 impl Settings {
     pub fn load() -> Self {
-        let db_path = env_or("ZAEBINGO_DB_PATH", "data/zaebingo.db");
-        let db = load_db_settings(Path::new(&db_path));
+        let database_url = env_trimmed("DATABASE_URL");
+        let db = crate::db::load_settings(&database_url);
 
         Self {
+            database_url,
             openai_api_key: cfg_or(&db, "OPENAI_API_KEY", "openai_api_key", ""),
-            openai_vision_model: cfg_or(&db, "OPENAI_VISION_MODEL", "openai_vision_model", "gpt-4.1"),
+            openai_vision_model: cfg_or(
+                &db,
+                "OPENAI_VISION_MODEL",
+                "openai_vision_model",
+                "gpt-4.1",
+            ),
             openai_vision_fallback_model: cfg_or(
                 &db,
                 "OPENAI_VISION_FALLBACK_MODEL",
                 "openai_vision_fallback_model",
                 "gpt-4o",
             ),
-            openai_base_url: cfg_or(&db, "OPENAI_BASE_URL", "openai_base_url", "https://api.openai.com"),
-            shazam_base_url: cfg_or(&db, "SHAZAM_BASE_URL", "shazam_base_url", "https://amp.shazam.com"),
-            itunes_base_url: cfg_or(&db, "ITUNES_BASE_URL", "itunes_base_url", "https://itunes.apple.com"),
-            lrclib_base_url: cfg_or(&db, "LRCLIB_BASE_URL", "lrclib_base_url", "https://lrclib.net"),
+            openai_base_url: cfg_or(
+                &db,
+                "OPENAI_BASE_URL",
+                "openai_base_url",
+                "https://api.openai.com",
+            ),
+            shazam_base_url: cfg_or(
+                &db,
+                "SHAZAM_BASE_URL",
+                "shazam_base_url",
+                "https://amp.shazam.com",
+            ),
+            itunes_base_url: cfg_or(
+                &db,
+                "ITUNES_BASE_URL",
+                "itunes_base_url",
+                "https://itunes.apple.com",
+            ),
+            lrclib_base_url: cfg_or(
+                &db,
+                "LRCLIB_BASE_URL",
+                "lrclib_base_url",
+                "https://lrclib.net",
+            ),
             ffmpeg_bin: cfg_or(&db, "FFMPEG_BIN", "ffmpeg_bin", "ffmpeg"),
             ffmpeg_timeout_secs: cfg_or(&db, "FFMPEG_TIMEOUT_SECS", "ffmpeg_timeout_secs", "15")
                 .parse::<u64>()
@@ -65,7 +89,6 @@ impl Settings {
             .trim_end_matches('/')
             .to_string(),
             brand_name: cfg_or(&db, "BRAND_NAME", "brand_name", "ЗаеБинго"),
-            db_path,
             max_upload_bytes: cfg_or(&db, "MAX_UPLOAD_BYTES", "max_upload_bytes", "12582912")
                 .parse::<usize>()
                 .ok()
@@ -81,15 +104,6 @@ fn env_trimmed(name: &str) -> String {
     std::env::var(name).unwrap_or_default().trim().to_string()
 }
 
-fn env_or(name: &str, default: &str) -> String {
-    let v = env_trimmed(name);
-    if v.is_empty() {
-        default.to_string()
-    } else {
-        v
-    }
-}
-
 fn cfg_or(db: &HashMap<String, String>, env_key: &str, db_key: &str, default: &str) -> String {
     let ev = env_trimmed(env_key);
     if !ev.is_empty() {
@@ -99,58 +113,6 @@ fn cfg_or(db: &HashMap<String, String>, env_key: &str, db_key: &str, default: &s
         return dv.to_string();
     }
     default.to_string()
-}
-
-pub fn init_db(path: &Path) -> Result<Connection, String> {
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).map_err(|e| format!("DB dir error: {e}"))?;
-    }
-    let conn = Connection::open(path).map_err(|e| format!("DB open error: {e}"))?;
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS settings (\
-            key TEXT PRIMARY KEY,\
-            value TEXT NOT NULL,\
-            updated_at INTEGER NOT NULL DEFAULT (unixepoch())\
-        );",
-    )
-    .map_err(|e| format!("DB init error: {e}"))?;
-    Ok(conn)
-}
-
-pub fn save_db_setting(path: &Path, key: &str, value: &str) -> Result<(), String> {
-    let conn = init_db(path)?;
-    conn.execute(
-        "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, unixepoch()) \
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-        rusqlite::params![key, value],
-    )
-    .map_err(|e| format!("DB write error: {e}"))?;
-    Ok(())
-}
-
-pub fn load_db_settings(path: &Path) -> HashMap<String, String> {
-    let mut map = HashMap::new();
-    if !path.exists() {
-        return map;
-    }
-    let Ok(conn) = Connection::open(path) else {
-        return map;
-    };
-    let Ok(mut stmt) = conn.prepare("SELECT key, value FROM settings") else {
-        return map;
-    };
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0).unwrap_or_default(),
-                row.get::<_, String>(1).unwrap_or_default(),
-            ))
-        })
-        .expect("query settings");
-    for (k, v) in rows.flatten() {
-        map.insert(k.trim().to_string(), v.trim().to_string());
-    }
-    map
 }
 
 /// Constant-time PIN verification. Empty expected PIN means access is open.
@@ -285,6 +247,7 @@ mod tests {
 
     fn test_settings(pin: &str) -> Settings {
         Settings {
+            database_url: String::new(),
             openai_api_key: "sk-test".into(),
             openai_vision_model: "gpt-4.1".into(),
             openai_vision_fallback_model: "gpt-4o".into(),
@@ -297,7 +260,6 @@ mod tests {
             zaebingo_pin: pin.into(),
             public_base_url: "https://example.com".into(),
             brand_name: "ЗаеБинго".into(),
-            db_path: String::new(),
             max_upload_bytes: 1024,
             bind_addr: "127.0.0.1:0".into(),
             static_dir: "static".into(),
@@ -342,7 +304,6 @@ mod tests {
         assert!(!rl.check_and_record("b", "1.2.3.4", 3, 60));
         assert!(rl.check_and_record("b", "5.6.7.8", 3, 60));
 
-        // Window of 0s expires immediately
         rl.record("exp", "9.9.9.9", 0);
         assert!(!rl.is_limited("exp", "9.9.9.9", 1, 0));
     }
@@ -367,62 +328,22 @@ mod tests {
     }
 
     #[test]
-    fn test_sqlite_settings_and_env_precedence() {
-        let base = std::env::temp_dir().join(format!("zb_cfg_test_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
+    fn test_postgres_settings_and_env_precedence() {
+        let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL must be set");
+        crate::db::init_schema(&url).unwrap();
+        crate::db::save_setting(&url, "cfg_test_pin", "424242").unwrap();
+        crate::db::save_setting(&url, "public_base_url", "https://example.org/").unwrap();
+        crate::db::save_setting(&url, "brand_name", "PGBrand").unwrap();
+        crate::db::save_setting(&url, "empty_val", "   ").unwrap();
 
-        // Missing DB file -> empty map
-        let missing = base.join("missing.db");
-        assert!(load_db_settings(&missing).is_empty());
-
-        // Directory passed to load_db_settings -> Connection::open fails -> empty map
-        assert!(load_db_settings(&base).is_empty());
-
-        // Non-SQLite file -> prepare fails on load AND init_db fails on execute_batch/write
-        let corrupt = base.join("corrupt.db");
-        std::fs::write(&corrupt, b"not a sqlite database").unwrap();
-        assert!(load_db_settings(&corrupt).is_empty());
-        assert!(init_db(&corrupt).is_err());
-
-        // Invalid parent path / empty path -> create_dir_all or open fails cleanly
-        assert!(save_db_setting(&corrupt.join("sub.db"), "k", "v").is_err());
-        assert!(init_db(&base).is_err());
-        assert!(init_db(Path::new("")).is_ok());
-
-        // Incompatible existing settings schema -> save_db_setting INSERT fails cleanly
-        let bad_schema = base.join("bad_schema.db");
-        {
-            let c = Connection::open(&bad_schema).unwrap();
-            c.execute_batch("CREATE TABLE settings (only_one TEXT);").unwrap();
-        }
-        assert!(save_db_setting(&bad_schema, "k", "v").is_err());
-
-        // Writable DB in nested dir + upsert + Settings::load (env overrides DB)
-        let db_path = base.join("nested").join("settings.db");
-        save_db_setting(&db_path, "zaebingo_pin", "777888").unwrap();
-        save_db_setting(&db_path, "zaebingo_pin", "424242").unwrap();
-        save_db_setting(&db_path, "public_base_url", "https://example.org/").unwrap();
-        save_db_setting(&db_path, "brand_name", "MyBrand").unwrap();
-        save_db_setting(&db_path, "empty_val", "   ").unwrap();
-
-        // Also test read error on readonly table write & query_map failure
-        let conn = init_db(&db_path).unwrap();
-        conn.execute_batch("CREATE TABLE bad(k TEXT); INSERT INTO bad VALUES (NULL);").unwrap();
-        assert!(conn
-            .execute("INSERT INTO missing_tbl VALUES (1)", [])
-            .is_err());
-        drop(conn);
-
-        std::env::set_var("ZAEBINGO_DB_PATH", db_path.to_str().unwrap());
+        std::env::set_var("DATABASE_URL", &url);
         std::env::set_var("PUBLIC_BASE_URL", "https://override.example/");
         std::env::set_var("FFMPEG_TIMEOUT_SECS", "7");
         std::env::set_var("MAX_UPLOAD_BYTES", "2048");
 
         let s_custom = Settings::load();
-        assert_eq!(s_custom.zaebingo_pin, "424242");
         assert_eq!(s_custom.public_base_url, "https://override.example");
-        assert_eq!(s_custom.brand_name, "MyBrand");
+        assert_eq!(s_custom.brand_name, "PGBrand");
         assert_eq!(s_custom.ffmpeg_timeout_secs, 7);
         assert_eq!(s_custom.max_upload_bytes, 2048);
 
@@ -434,13 +355,15 @@ mod tests {
         assert_eq!(s_from_db.ffmpeg_timeout_secs, 15);
         assert_eq!(s_from_db.max_upload_bytes, 12 * 1024 * 1024);
 
-        let loaded_map = load_db_settings(&db_path);
-        assert_eq!(cfg_or(&loaded_map, "NO_SUCH_ENV", "empty_val", "def"), "def");
-        assert_eq!(env_or("NO_SUCH_ENV", "def"), "def");
+        let loaded = crate::db::load_settings(&url);
+        assert_eq!(cfg_or(&loaded, "NO_SUCH_ENV", "empty_val", "def"), "def");
+        assert_eq!(
+            cfg_or(&loaded, "NO_SUCH_ENV", "cfg_test_pin", "def"),
+            "424242"
+        );
 
-        std::env::remove_var("ZAEBINGO_DB_PATH");
+        std::env::remove_var("DATABASE_URL");
         std::env::remove_var("FFMPEG_TIMEOUT_SECS");
         std::env::remove_var("MAX_UPLOAD_BYTES");
-        let _ = std::fs::remove_dir_all(&base);
     }
 }
