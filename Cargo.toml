@@ -1,0 +1,25 @@
+[package]
+name = "zb-server"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+axum = { version = "0.8", features = ["multipart"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "time", "net", "signal", "io-util"] }
+tower-http = { version = "0.6", features = ["fs"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "query", "multipart", "gzip", "deflate", "http2"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+rustfft = "6.4"
+crc32fast = "1.5"
+flate2 = "1.1"
+base64 = "0.22"
+subtle = "2.6"
+uuid = { version = "1", features = ["v4"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

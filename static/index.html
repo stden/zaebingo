@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0a14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>ЗаеБинго · Музыкальное бинго &amp; Shazam</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="top-bar">
+      <div class="brand-row">
+        <div class="brand">
+          <img src="/icon.svg" alt="" class="brand-logo" width="28" height="28">
+          <div class="brand-text">
+            <span class="brand-name" id="brand-name">ЗаеБинго</span>
+            <span class="brand-sub">Музыкальное бинго · Shazam</span>
+          </div>
+        </div>
+        <div class="quick-actions">
+          <button type="button" class="icon-btn" id="btn-open-scan" title="Сканировать карточку по фото">📷 <span>Скан</span></button>
+          <button type="button" class="icon-btn" id="btn-open-shazam-search" title="Поиск, чарты и тексты">🎵 <span>Shazam</span></button>
+          <button type="button" class="icon-btn" id="btn-open-library" title="Мои шазамы и история вечера">📚 <span id="library-badge" class="pill-count">0</span></button>
+          <button type="button" class="icon-btn" id="btn-share-link" title="Скопировать ссылку на карточки">🔗</button>
+          <button type="button" class="icon-btn" id="btn-new-round" title="Новый раунд (снять все отметки)">🔄</button>
+          <button type="button" class="icon-btn" id="btn-open-goal" title="Цель раунда и настройки">🎯</button>
+          <button type="button" class="icon-btn" id="btn-open-rules" title="Правила ЗаеБинго и форматы карточек">📖</button>
+          <button type="button" class="icon-btn" id="btn-wakelock" title="Не гасить экран">☀</button>
+          <button type="button" class="icon-btn" id="btn-open-pin" title="PIN-код доступа">🔑</button>
+        </div>
+      </div>
+
+      <!-- Card Switcher Tabs -->
+      <div class="card-tabs-row">
+        <div id="card-tabs" class="card-tabs" role="tablist" aria-label="Карточки"></div>
+        <button type="button" class="tab-add" id="btn-card-settings" title="Настройки карточки">⚙</button>
+        <button type="button" class="tab-add" id="btn-add-card" title="Добавить карточку">＋</button>
+      </div>
+
+      <!-- Status Strip -->
+      <div class="status-strip">
+        <button type="button" class="goal-pill" id="btn-goal-pill">Цель: <strong id="goal-label">1 линия</strong></button>
+        <button type="button" class="status-progress" id="btn-open-closest" title="Нажмите, чтобы увидеть ближайшие комбинации">Отмечено 0/25</button>
+        <button type="button" class="undo-btn" id="btn-undo" disabled>↩ Отмена</button>
+      </div>
+
+      <!-- Auto-Shazam Live Banner -->
+      <div class="auto-banner hidden" id="auto-banner">
+        <span class="pulse-dot"></span>
+        <span id="auto-status-text">Авто-Шазам активен</span>
+        <button type="button" class="mini-btn" id="btn-stop-auto">Стоп</button>
+      </div>
+    </header>
+
+    <!-- Main Grid Area -->
+    <main class="main-area">
+      <div id="empty-card-banner" class="empty-card-banner hidden">
+        <div class="empty-card-title">Карточка пуста</div>
+        <p class="empty-card-desc">Сфотографируйте бумажную карточку ЗаеБинго, вставьте список песен или загрузите демо для проверки.</p>
+        <div class="empty-card-actions">
+          <button type="button" class="btn btn-primary" id="btn-empty-scan">📷 Скан по фото</button>
+          <button type="button" class="btn btn-secondary" id="btn-empty-paste">📋 Вставить список</button>
+          <button type="button" class="btn btn-ghost" id="btn-empty-demo">🎲 Демо-карточка</button>
+        </div>
+      </div>
+
+      <div id="bingo-grid" class="bingo-grid" aria-label="Игровая карточка"></div>
+
+      <div class="grid-hint-row">
+        <span>Тап — отметить · Удержание — редактировать / текст</span>
+        <button type="button" class="link-btn" id="btn-toggle-edit-mode">✏ Режим правки</button>
+      </div>
+    </main>
+
+    <!-- Floating Shazam Match / Result Bar -->
+    <section id="shazam-banner" class="shazam-banner hidden" aria-live="polite">
+      <div class="shazam-banner-top">
+        <img id="sb-cover" class="sb-cover" src="/icon.svg" alt="">
+        <div class="sb-meta">
+          <div id="sb-title" class="sb-title">—</div>
+          <div id="sb-artist" class="sb-artist">—</div>
+          <div id="sb-match-summary" class="sb-match-summary"></div>
+        </div>
+        <button type="button" class="close-btn" id="btn-close-sb" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="sb-actions">
+        <button type="button" class="mini-btn cyan" id="btn-sb-preview">▶ Превью</button>
+        <button type="button" class="mini-btn" id="btn-sb-lyrics">🎤 Текст</button>
+        <button type="button" class="mini-btn" id="btn-sb-details">ℹ Инфо</button>
+        <button type="button" class="mini-btn" id="btn-sb-fav">☆</button>
+      </div>
+      <div id="sb-matches-list" class="sb-matches-list"></div>
+    </section>
+
+    <!-- Sticky Bottom Thumb Bar: Shazam + Auto + Instant Search -->
+    <footer class="bottom-bar">
+      <div class="listen-row">
+        <button type="button" class="shazam-btn" id="btn-shazam-listen">
+          <span class="shazam-rings" aria-hidden="true"></span>
+          <span class="shazam-btn-content">
+            <span class="shazam-icon" id="shazam-icon">🎙</span>
+            <span class="shazam-label" id="shazam-label">Слушать</span>
+          </span>
+        </button>
+        <button type="button" class="auto-btn" id="btn-shazam-auto" title="Авто-Шазам (непрерывное прослушивание)">
+          <span>♾</span>
+          <small>Авто</small>
+        </button>
+      </div>
+
+      <div class="meter-wrap hidden" id="meter-wrap">
+        <div class="meter-bars" id="meter-bars">
+          <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+        </div>
+        <span class="meter-countdown" id="meter-countdown">6с</span>
+      </div>
+
+      <div class="search-row">
+        <span class="search-icon">🔍</span>
+        <input type="search" id="search-input" class="search-input" placeholder="Поиск песни или артиста..." autocomplete="off" autocorrect="off" spellcheck="false">
+        <button type="button" class="clear-search hidden" id="btn-clear-search" aria-label="Очистить поиск">✕</button>
+        <button type="button" class="search-shazam-btn hidden" id="btn-search-in-shazam">Shazam →</button>
+      </div>
+      <div id="search-other-tabs" class="search-other-tabs hidden"></div>
+    </footer>
+  </div>
+
+  <!-- Hidden global preview audio player -->
+  <audio id="preview-audio" preload="none"></audio>
+
+  <!-- Toast notifications -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- MODAL: AI Photo Scanner -->
+  <div id="modal-scan" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="scan-title">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h2 id="scan-title">📷 Скан карточки по фото</h2>
+        <button type="button" class="close-btn" data-close-modal="modal-scan">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="scan-step-pick">
+          <p class="muted">Сфотографируйте бумажную карточку ровно и при хорошем свете. ИИ распознает все ячейки и размер сетки.</p>
+          <div class="field-row">
+            <label for="scan-grid-hint">Размер сетки:</label>
+            <select id="scan-grid-hint" class="select-input">
+              <option value="auto">Автоопределение</option>
+              <option value="5x5">5 × 5 (классика)</option>
+              <option value="4x4">4 × 4</option>
+              <option value="3x5">3 × 5</option>
+              <option value="5x4">5 × 4</option>
+              <option value="6x6">6 × 6</option>
+              <option value="3x3">3 × 3</option>
+            </select>
+          </div>
+          <div class="scan-pick-buttons">
+            <label class="btn btn-primary file-btn">
+              📸 Сделать фото
+              <input type="file" id="scan-camera-input" accept="image/*" capture="environment" hidden>
+            </label>
+            <label class="btn btn-secondary file-btn">
+              🖼 Из галереи
+              <input type="file" id="scan-gallery-input" accept="image/*" hidden>
+            </label>
+          </div>
+        </div>
+
+        <div id="scan-step-loading" class="scan-loading hidden">
+          <div class="spinner"></div>
+          <p>Распознаю таблицу с песнями... обычно 5–15 секунд.</p>
+        </div>
+
+        <div id="scan-step-review" class="hidden">
+          <div class="review-meta">
+            <span id="scan-review-info">Сетка 5×5</span>
+            <span id="scan-review-notes" class="muted"></span>
+          </div>
+          <div id="scan-review-grid" class="scan-review-grid"></div>
+          <div class="field-row">
+            <label for="scan-card-name">Название карточки:</label>
+            <input type="text" id="scan-card-name" class="text-input" placeholder="Например: Раунд 2 (личная)">
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-primary" id="btn-scan-replace">Заменить текущую</button>
+            <button type="button" class="btn btn-secondary" id="btn-scan-create">Создать новую</button>
+            <button type="button" class="btn btn-ghost" id="btn-scan-retry">↻ Другое фото</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Shazam Search (Track / Lyrics / Audio File) -->
+  <div id="modal-shazam-search" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="shazam-search-title">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h2 id="shazam-search-title">🎵 Поиск в Shazam</h2>
+        <button type="button" class="close-btn" data-close-modal="modal-shazam-search">✕</button>
+      </div>
+      <div class="modal-body">
+        <form id="shazam-search-form" class="shazam-search-form">
+          <input type="search" id="shazam-search-input" class="text-input" placeholder="Название, артист или строчка из песни...">
+          <button type="submit" class="btn btn-primary">Найти</button>
+        </form>
+        <div class="mode-pills" id="shazam-search-modes">
+          <button type="button" class="mode-pill active" data-mode="all">Всё</button>
+          <button type="button" class="mode-pill" data-mode="track">Трек / Артист</button>
+          <button type="button" class="mode-pill" data-mode="lyrics">По словам 🎤</button>
+          <button type="button" class="mode-pill" data-mode="charts">🔥 Чарт</button>
+        </div>
+        <div id="charts-country-row" class="mode-pills hidden">
+          <button type="button" class="mode-pill active" data-country="ee">🇪🇪 Эстония</button>
+          <button type="button" class="mode-pill" data-country="us">🇺🇸 США</button>
+          <button type="button" class="mode-pill" data-country="gb">🇬🇧 UK</button>
+        </div>
+        <div class="file-recognize-row">
+          <label class="btn btn-ghost file-btn">
+            📁 Распознать аудиофайл (MP3/M4A/OGG/WAV)
+            <input type="file" id="shazam-audio-file" accept="audio/*" hidden>
+          </label>
+        </div>
+        <div id="shazam-search-results" class="track-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Shazam Track & Lyrics Drawer -->
+  <div id="modal-track" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="track-modal-title">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h2 id="track-modal-title">🎵 О треке</h2>
+        <button type="button" class="close-btn" data-close-modal="modal-track">✕</button>
+      </div>
+      <div class="modal-body" id="track-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: Shazam Library / Evening History -->
+  <div id="modal-library" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="library-title">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h2 id="library-title">📚 Мои шазамы</h2>
+        <button type="button" class="close-btn" data-close-modal="modal-library">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="mode-pills" id="library-filter-tabs">
+          <button type="button" class="mode-pill active" data-filter="all">Все</button>
+          <button type="button" class="mode-pill" data-filter="fav">★ Избранное</button>
+        </div>
+        <input type="search" id="library-search-input" class="text-input" placeholder="Фильтр по истории...">
+        <div class="library-actions-row">
+          <button type="button" class="btn btn-secondary" id="btn-library-recheck">🔄 Проверить по карточкам</button>
+          <button type="button" class="btn btn-ghost" id="btn-library-copy">📋 Плейлист</button>
+          <button type="button" class="btn btn-danger-ghost" id="btn-library-clear">🗑</button>
+        </div>
+        <div id="library-list" class="track-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Winning Pattern & Shazam Settings -->
+  <div id="modal-goal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="goal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="goal-title">🎯 Цель и настройки</h2>
+        <button type="button" class="close-btn" data-close-modal="modal-goal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="section-label">Выигрышная комбинация</div>
+        <div id="pattern-options" class="pattern-options"></div>
+        <div id="custom-pattern-wrap" class="custom-pattern-wrap hidden">
+          <div class="section-label">Отметьте клетки фигуры на этой карточке</div>
+          <div id="custom-pattern-grid" class="custom-pattern-grid"></div>
+        </div>
+
+        <div class="section-label">Shazam</div>
+        <label class="toggle-row">
+          <span>Авто-зачёркивать при точном совпадении Shazam</span>
+          <input type="checkbox" id="opt-auto-mark">
+        </label>
+        <div class="field-row">
+          <label for="opt-auto-interval">Интервал Авто-Шазама:</label>
+          <select id="opt-auto-interval" class="select-input">
+            <option value="8">Каждые 8 сек</option>
+            <option value="12">Каждые 12 сек</option>
+            <option value="18">Каждые 18 сек</option>
+          </select>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Card Settings / Bulk Paste / Export / Import -->
+  <div id="modal-card-settings" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="card-settings-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="card-settings-title">⚙ Карточка</h2>
+        <button type="button" class="close-btn" data-close-modal="modal-card-settings">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="field-row">
+          <label for="cs-name">Название:</label>
+          <input type="text" id="cs-name" class="text-input">
+        </div>
+        <div class="field-row two-col">
+          <div>
+            <label for="cs-rows">Строк:</label>
+            <input type="number" id="cs-rows" class="text-input" min="2" max="8" value="5">
+          </div>
+          <div>
+            <label for="cs-cols">Столбцов:</label>
+            <input type="number" id="cs-cols" class="text-input" min="2" max="8" value="5">
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary full-w" id="btn-cs-save-meta">Сохранить название и размер</button>
+
+        <div class="section-label">Быстрая вставка песен (строка, Tab или «;»; «Свободно» / «FREE» для бонуса)</div>
+        <textarea id="cs-bulk-text" class="textarea-input" rows="5" placeholder="Руки Вверх - Крошка моя&#10;ABBA - Dancing Queen&#10;Свободно"></textarea>
+        <button type="button" class="btn btn-secondary full-w" id="btn-cs-apply-bulk">Заполнить карточку</button>
+
+        <div class="section-label">Управление и обмен</div>
+        <div class="modal-actions wrap">
+          <button type="button" class="btn btn-secondary" id="btn-cs-clear-marks">Снять все отметки</button>
+          <button type="button" class="btn btn-ghost" id="btn-cs-load-demo">🎲 Демо-набор</button>
+          <button type="button" class="btn btn-ghost" id="btn-cs-export">📤 Экспорт JSON</button>
+          <button type="button" class="btn btn-ghost" id="btn-cs-import">📥 Импорт JSON</button>
+          <button type="button" class="btn btn-danger-ghost" id="btn-cs-delete">🗑 Удалить карточку</button>
+        </div>
+        <textarea id="cs-json-area" class="textarea-input hidden" rows="4" placeholder="Вставьте JSON карточки сюда..."></textarea>
+        <button type="button" class="btn btn-primary full-w hidden" id="btn-cs-json-apply">Применить JSON</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Cell Editor -->
+  <div id="modal-cell" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="cell-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="cell-modal-title">Ячейка</h2>
+        <button type="button" class="close-btn" data-close-modal="modal-cell">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="field-row">
+          <label for="cell-title-input">Название песни:</label>
+          <input type="text" id="cell-title-input" class="text-input">
+        </div>
+        <div class="field-row">
+          <label for="cell-artist-input">Исполнитель:</label>
+          <input type="text" id="cell-artist-input" class="text-input">
+        </div>
+        <label class="toggle-row">
+          <span>Отмечена</span>
+          <input type="checkbox" id="cell-marked-input">
+        </label>
+        <label class="toggle-row">
+          <span>Бонусная (FREE)</span>
+          <input type="checkbox" id="cell-free-input">
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-primary" id="btn-cell-save">Сохранить</button>
+          <button type="button" class="btn btn-secondary" id="btn-cell-lyrics">🎤 Текст песни</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Closest Winning Lines -->
+  <div id="modal-closest" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="closest-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="closest-title">🔥 Что осталось до Бинго</h2>
+        <button type="button" class="close-btn" data-close-modal="modal-closest">✕</button>
+      </div>
+      <div class="modal-body" id="closest-body"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: Rules & Card Formats -->
+  <div id="modal-rules" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="rules-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="rules-title">📖 Правила ЗаеБинго</h2>
+        <button type="button" class="close-btn" data-close-modal="modal-rules">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="section-label">Как играть</div>
+        <p class="muted">1. На карточке вместо чисел указаны <strong>песни и исполнители</strong>.</p>
+        <p class="muted">2. Ведущий/DJ включает отрывки хитов в случайном порядке — услышали свой трек, <strong>зачёркивайте клетку</strong>.</p>
+        <p class="muted">3. <strong>Shazam разрешён официально</strong> — нажимайте «Слушать» или включайте «♾ Авто».</p>
+        <p class="muted">4. Собрали нужную комбинацию раунда (1 линия, 2 линии, 4 угла, крест, рамка, диагональ, своя фигура или вся карточка) — <strong>кричите «БИНГО!»</strong> и читайте ведущему отмеченные песни из экрана победы.</p>
+        <div class="section-label">Формат карточек и обмен</div>
+        <p class="muted">На игре обычно раздают бумажные бланки (5×5 или 4×4, личная + общая командная). Здесь доступны: <strong>📷 фото-скан (ИИ 2×2..8×8)</strong>, <strong>список из таблицы (строка/Tab/«;», «Свободно»)</strong>, ручной ввод, <strong>🔗 компактная ссылка #cards=...</strong> и <strong>JSON</strong>.</p>
+        <div class="section-label">Подключение MCP (для ИИ-ассистентов)</div>
+        <p class="muted">Адрес MCP: <code id="mcp-endpoint-url">/mcp</code> — отправьте фото карточек или списки ИИ-ассистенту и попросите вызвать <code>import_cards</code> (или <code>check_cards</code>), затем откройте полученную ссылку на телефоне.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Access PIN -->
+  <div id="modal-pin" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pin-title">
+    <div class="modal-card modal-narrow">
+      <div class="modal-head">
+        <h2 id="pin-title">🔑 PIN-код доступа</h2>
+        <button type="button" class="close-btn" data-close-modal="modal-pin">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted">Нужен только для AI-сканера фото, Shazam, поиска треков и текстов песен. Ручной режим работает без PIN.</p>
+        <form id="pin-form">
+          <input type="password" id="pin-input" class="text-input pin-input" inputmode="numeric" autocomplete="off" placeholder="••••••">
+          <div id="pin-error" class="error-text hidden"></div>
+          <div class="modal-actions">
+            <button type="submit" class="btn btn-primary full-w">Подтвердить</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- FULLSCREEN BINGO CELEBRATION OVERLAY -->
+  <div id="bingo-overlay" class="bingo-overlay hidden" role="alertdialog" aria-modal="true">
+    <div class="bingo-card">
+      <div class="bingo-spark">🎉</div>
+      <h1 class="bingo-headline">ЗАЕБИНГО!</h1>
+      <div id="bingo-meta" class="bingo-meta"></div>
+      <ol id="bingo-songs-list" class="bingo-songs-list"></ol>
+      <div class="bingo-actions">
+        <button type="button" class="btn btn-primary full-w" id="btn-bingo-continue">Продолжить игру</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

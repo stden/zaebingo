@@ -1,0 +1,10 @@
+target/
+bin/
+data/
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+*.log
+tmp/
