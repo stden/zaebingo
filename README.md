@@ -197,8 +197,10 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 TEST_DATABASE_URL="postgres://<user>:<password>@127.0.0.1:5432/zaebingo_test" \
   cargo llvm-cov --show-missing-lines
+TEST_DATABASE_URL="postgres://<user>:<password>@127.0.0.1:5432/zaebingo_test" \
+  cargo +nightly llvm-cov --branch --show-missing-lines
 ```
-Покрытие: **100.00% Regions / Functions / Lines** во всех 9 Rust-модулях (`24` unit-теста + `2` E2E-теста).
+Покрытие: **100.00% Regions / Functions / Lines / Branches** (`6391` Regions, `430` Functions, `4643` Lines, `508` Branches) во всех 9 Rust-модулях (`24` unit-теста + `2` E2E-теста).
 
 **Svelte 5 & JS (`frontend/`):**
 ```bash

@@ -409,6 +409,7 @@ mod tests {
         assert!(prepare_jpeg(&[]).is_err());
         assert!(prepare_jpeg(b"not-an-image").is_err());
         assert!(prepare_jpeg(&make_png(8, 8)).is_err());
+        assert!(prepare_jpeg(&make_png(32, 8)).is_err());
 
         let (jpg, w, h) = prepare_jpeg(&make_png(64, 48)).unwrap();
         assert!(!jpg.is_empty());
@@ -436,6 +437,7 @@ mod tests {
                 { "row": 0, "col": 0, "artist": "ABBA", "title": "Dancing Queen", "already_marked": true },
                 { "row": 0, "col": 0, "artist": "Dup", "title": "DupInEmptySlot" },
                 { "row": 99, "col": 0, "raw": "OutOfBounds — IgnoredBounds" },
+                { "row": 0, "col": 99, "raw": "OutOfCol" },
                 { "row": 0, "col": 1, "raw": "Руки Вверх — Крошка моя" },
                 { "row": 1, "col": 0, "is_free": true }
             ],
@@ -468,11 +470,12 @@ mod tests {
         assert_eq!(n2["cells"][2]["raw"], "Кино");
         assert_eq!(n2["cells"][3]["title"], "");
 
-        let solo = json!({ "cells": [{ "raw": "Батарейка" }, { "title": "SoloTitle" }, { "is_free": true, "raw": "BONUS" }] });
+        let solo = json!({ "cells": [{ "raw": "Батарейка" }, { "title": "SoloTitle" }, { "is_free": true, "raw": "BONUS" }, { "is_free": true, "title": "FREE_TITLE" }] });
         let n3 = normalize_ocr_payload(&solo, Some(2), Some(2)).unwrap();
         assert_eq!(n3["cells"][0]["title"], "Батарейка");
         assert_eq!(n3["cells"][1]["raw"], "SoloTitle");
         assert_eq!(n3["cells"][2]["raw"], "BONUS");
+        assert_eq!(n3["cells"][3]["title"], "FREE_TITLE");
     }
 
     #[test]
@@ -629,7 +632,8 @@ mod tests {
             let _ = h_m.await;
         }
 
-        // Network failure (closed local port)
+        // Network failure with empty fallback model
+        s.openai_vision_fallback_model.clear();
         s.openai_base_url = "http://127.0.0.1:9".into();
         assert!(scan_bingo_card(&client, &s, &png, None, None)
             .await

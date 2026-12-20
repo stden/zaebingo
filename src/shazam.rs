@@ -1066,6 +1066,14 @@ mod tests {
                                     "trackId": 102,
                                     "artistName": "ABBA",
                                     "trackName": "Dancing Queen",
+                                    "releaseDate": "abcd",
+                                    "artworkUrl100": "https://img/100x100bb.jpg"
+                                },
+                                {
+                                    "trackId": 103,
+                                    "artistName": "ABBA",
+                                    "trackName": "Dancing Queen",
+                                    "releaseDate": "20",
                                     "artworkUrl100": "https://img/100x100bb.jpg"
                                 }
                             ]
@@ -1094,6 +1102,13 @@ mod tests {
                     if tn == "EmptyLyrics" {
                         return (StatusCode::OK, Json(json!({ "plainLyrics": "" }))).into_response();
                     }
+                    if tn == "SyncedOnly" {
+                        return (
+                            StatusCode::OK,
+                            Json(json!({ "plainLyrics": "", "syncedLyrics": "[00:01.00] Hi" })),
+                        )
+                            .into_response();
+                    }
                     if tn == "BadJsonLyrics" {
                         return (StatusCode::OK, "not json").into_response();
                     }
@@ -1117,6 +1132,7 @@ mod tests {
                                     "entry": {
                                         "im:name": { "label": "Single Hit" },
                                         "im:artist": { "label": "Solo Artist" },
+                                        "im:releaseDate": { "label": "abcd" },
                                         "im:image": [{ "label": "https://img/170x170bb.png" }],
                                         "link": [
                                             { "attributes": { "rel": "alternate", "href": "https://music.apple.com/s/1" } },
@@ -1130,6 +1146,13 @@ mod tests {
                     }
                     if country == "lv" {
                         return (StatusCode::OK, Json(json!({ "feed": {} }))).into_response();
+                    }
+                    if country == "lt" {
+                        return (
+                            StatusCode::OK,
+                            Json(json!({ "feed": { "entry": "not-an-object" } })),
+                        )
+                            .into_response();
                     }
                     let _ = limit;
                     (
@@ -1147,10 +1170,17 @@ mod tests {
                                         "link": [
                                             { "attributes": { "rel": "other", "href": "https://x" } },
                                             { "attributes": { "rel": "alternate", "href": "https://music.apple.com/dq" } },
-                                            { "attributes": { "rel": "enclosure", "href": "https://audio-ssl.itunes.apple.com/dq.m4a" } }
+                                            { "attributes": { "rel": "alternate", "href": "https://music.apple.com/dq2" } },
+                                            { "attributes": { "rel": "enclosure", "href": "https://audio-ssl.itunes.apple.com/dq.m4a" } },
+                                            { "attributes": { "rel": "enclosure", "href": "https://audio-ssl.itunes.apple.com/dq2.m4a" } }
                                         ]
                                     },
-                                    { "im:artist": { "label": "NoName" } }
+                                    { "im:artist": { "label": "NoName" } },
+                                    {
+                                        "im:name": { "label": "Short Year Hit" },
+                                        "im:artist": { "label": "Artist 2" },
+                                        "im:releaseDate": { "label": "20" }
+                                    }
                                 ]
                             }
                         })),
@@ -1166,8 +1196,19 @@ mod tests {
                         (StatusCode::BAD_GATEWAY, Json(json!([]))).into_response()
                     } else if q_val == "bad_json" {
                         (StatusCode::OK, "not json").into_response()
-                    } else if q_val.contains("missing_song") || q_val == "nothing_here" {
+                    } else if q_val.contains("missing_song") {
                         (StatusCode::OK, Json(json!([]))).into_response()
+                    } else if q_val == "synced_search" {
+                        (
+                            StatusCode::OK,
+                            Json(json!([{
+                                "artistName": "A",
+                                "trackName": "S",
+                                "plainLyrics": "",
+                                "syncedLyrics": "[00:01.00] Hi"
+                            }])),
+                        )
+                            .into_response()
                     } else {
                         (
                             StatusCode::OK,
@@ -1276,6 +1317,14 @@ mod tests {
         );
         assert_eq!(
             extract_lyric_snippet(lyrics, "zzz").as_deref(),
+            Some("First line")
+        );
+        assert_eq!(
+            extract_lyric_snippet(lyrics, "   ").as_deref(),
+            Some("First line")
+        );
+        assert_eq!(
+            extract_lyric_snippet(lyrics, "a b").as_deref(),
             Some("First line")
         );
         assert_eq!(extract_lyric_snippet("", "abc"), None);
@@ -1457,6 +1506,7 @@ mod tests {
         assert!(timeout_res.is_err());
 
         // track_about branches
+        assert!(get_track_details(&client, &settings, "   ").await.is_err());
         assert!(get_track_details(&client, &settings, "abc").await.is_err());
         assert!(get_track_details(&client, &settings, "404").await.is_err());
         assert!(get_track_details(&client, &settings, "998").await.is_err());
@@ -1476,6 +1526,18 @@ mod tests {
         );
         assert_eq!(
             fetch_lyrics(&client, &settings, "ABBA", "EmptyLyrics", 3).await["found"],
+            true
+        );
+        assert_eq!(
+            fetch_lyrics(&client, &settings, "ABBA", "SyncedOnly", 3).await["found"],
+            true
+        );
+        assert_eq!(
+            fetch_lyrics(&client, &settings, "ABBA", "", 3).await["found"],
+            true
+        );
+        assert_eq!(
+            fetch_lyrics(&client, &settings, "", "synced_search", 3).await["found"],
             true
         );
         assert_eq!(
@@ -1581,7 +1643,7 @@ mod tests {
         // Unknown country falls back to ee (array entry, skips item without im:name)
         let ee = get_top_charts(&client, &settings, "zz", 5).await;
         assert_eq!(ee["country"], "ee");
-        assert_eq!(ee["results"].as_array().unwrap().len(), 1);
+        assert_eq!(ee["results"].as_array().unwrap().len(), 2);
         assert_eq!(ee["results"][0]["cover_url"], "https://img/600x600bb.jpg");
 
         // Single object entry ("fi")
@@ -1599,6 +1661,10 @@ mod tests {
             .unwrap()
             .is_empty());
         assert!(get_top_charts(&client, &settings, "lv", 5).await["results"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        assert!(get_top_charts(&client, &settings, "lt", 5).await["results"]
             .as_array()
             .unwrap()
             .is_empty());

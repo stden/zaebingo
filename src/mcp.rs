@@ -655,9 +655,15 @@ mod tests {
         let base = "https://example.com";
         assert!(encode_cards_hash_url(&json!("not-array"), base).is_err());
         assert!(encode_cards_hash_url(&json!([]), base).is_err());
+        assert!(encode_cards_hash_url(&Value::Array(vec![json!({}); 17]), base).is_err());
         assert!(encode_cards_hash_url(&json!([1]), base).is_err());
         assert!(encode_cards_hash_url(
             &json!([{ "name": "Bad", "rows": 1, "cols": 5, "songs": [] }]),
+            base
+        )
+        .is_err());
+        assert!(encode_cards_hash_url(
+            &json!([{ "name": "BadCols", "rows": 4, "cols": 10, "songs": [] }]),
             base
         )
         .is_err());
@@ -728,6 +734,13 @@ mod tests {
                     "cols": 5,
                     "songs": ["Song 3"],
                     "goal": "full"
+                },
+                {
+                    "name": "Прямоуг 5x4",
+                    "rows": 5,
+                    "cols": 4,
+                    "songs": ["Song 4"],
+                    "goal": "unknown_goal"
                 }
             ]),
             "https://example.com/",
@@ -739,6 +752,7 @@ mod tests {
         assert_eq!(norm[1]["goal"], "cross");
         assert_eq!(norm[2]["goal"], "column");
         assert_eq!(norm[3]["goal"], "full");
+        assert_eq!(norm[4]["goal"], "column");
 
         let b64 = url.strip_prefix("https://example.com/#cards=").unwrap();
         let gz = URL_SAFE_NO_PAD.decode(b64).unwrap();
@@ -753,11 +767,16 @@ mod tests {
     fn test_check_cards_official_goals_and_validations() {
         assert!(check_cards_logic(&json!({})).is_err());
         assert!(check_cards_logic(&json!({ "cards": [] })).is_err());
+        assert!(check_cards_logic(&json!({ "cards": vec![json!({}); 17] })).is_err());
         assert!(check_cards_logic(&json!({ "cards": [1] })).is_err());
         assert!(
             check_cards_logic(&json!({ "cards": [{ "name": "BadGrid", "grid": [["a"]] }] }))
                 .is_err()
         );
+        assert!(check_cards_logic(
+            &json!({ "cards": [{ "name": "BadGridCol", "grid": [["a"], ["b"]] }] })
+        )
+        .is_err());
         assert!(check_cards_logic(
             &json!({ "cards": [{ "name": "BadRow", "grid": [["a", "b"], 1] }] })
         )
@@ -772,6 +791,10 @@ mod tests {
         .is_err());
         assert!(check_cards_logic(
             &json!({ "cards": [{ "name": "BadDim", "rows": 1, "cols": 5, "songs": [] }] })
+        )
+        .is_err());
+        assert!(check_cards_logic(
+            &json!({ "cards": [{ "name": "BadSongCol", "rows": 4, "cols": 10, "songs": [] }] })
         )
         .is_err());
         assert!(check_cards_logic(
@@ -815,6 +838,7 @@ mod tests {
             vec![12, 13, 14, 21, 22, 23]
         );
         assert!(eval_goal_sets(2, 2, "center").is_empty());
+        assert!(eval_goal_sets(3, 5, "center").is_empty());
         assert_eq!(eval_goal_sets(4, 9, "row").len(), 4);
         let cross = eval_goal_sets(5, 5, "cross");
         assert_eq!(cross.len(), 1);
