@@ -158,19 +158,21 @@ CREATE TABLE IF NOT EXISTS public.zaebingo_recognitions (
 │   ├── shazam.rs               # Клиент Shazam, декодирование через ffmpeg, iTunes, LRCLIB
 │   └── signature.rs            # Чистый Rust аудио-фингерпринтер Shazam v2
 ├── tests/
-│   └── binary_e2e.rs           # E2E-тесты реального бинарника (SIGTERM / SIGINT)
+│   ├── binary_e2e.rs           # E2E-тесты реального бинарника (SIGTERM / SIGINT)
+│   └── integration_api.rs      # Интеграционные HTTP/MCP/Static/Auth тесты бинарника
 └── frontend/                   # Svelte 5 + Vite + Vitest + ESLint + svelte-check
     ├── package.json
     ├── vite.config.js          # Сборка в ../static и пороги 100% Vitest V8 по всем файлам
     ├── eslint.config.js
     ├── jsconfig.json
+    ├── playwright.config.ts    # Конфиг Playwright E2E (локальный Vite и live URL)
     ├── src/
     │   ├── main.js             # Монтирование App
     │   ├── App.svelte          # Главная оболочка интерфейса (руны Svelte 5)
     │   ├── styles.css          # Адаптивные стили включая 4×9 и 5×5 зоны
     │   ├── components/         # 15 модульных Svelte 5 компонентов (включая PrizePanel)
     │   └── lib/                # api, audio, bingo, lyrics, matcher, pdf, scanner, share, storage, store.svelte
-    └── tests/                  # Наборы тестов Vitest + Testing Library (100% по всем метрикам)
+    └── tests/                  # Vitest + Testing Library (100% V8) и Playwright E2E (e2e/zb.spec.ts)
 ```
 
 ---
@@ -205,11 +207,12 @@ TEST_DATABASE_URL="postgres://<user>:<password>@127.0.0.1:5432/zaebingo_test" \
 TEST_DATABASE_URL="postgres://<user>:<password>@127.0.0.1:5432/zaebingo_test" \
   cargo +nightly llvm-cov --branch --show-missing-lines
 ```
-Покрытие: **100.00% Regions / Functions / Lines / Branches** (`6440` Regions, `432` Functions, `4680` Lines, `508` Branches) во всех 9 Rust-модулях (`24` unit-теста + `2` E2E-теста).
+Покрытие: **100.00% Regions / Functions / Lines / Branches** (`6446` Regions, `431` Functions, `4678` Lines, `508` Branches) во всех 9 Rust-модулях (`24` unit-теста + `2` `binary_e2e.rs` + `1` комплексный `integration_api.rs`).
 
 **Svelte 5 & JS (`frontend/`):**
 ```bash
 cd frontend
-npm run check
+npm run check     # eslint + svelte-check + vitest 100% coverage + vite build
+npm run test:e2e  # 7 браузерных E2E-тестов в Chromium (Playwright)
 ```
-Выполняет `eslint .`, `svelte-check`, `vitest run --coverage` (**100.00% Statements / Branches / Functions / Lines** без единого исключённого файла исходников, `27` тестов в `5` файлах) и `vite build`.
+Выполняет `eslint .`, `svelte-check`, `vitest run --coverage` (**100.00% Statements / Branches / Functions / Lines** без единого исключённого файла исходников, `27` тестов в `5` файлах), `vite build` и Playwright E2E (`tests/e2e/zb.spec.ts`).

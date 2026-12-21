@@ -37,10 +37,11 @@ TEST_DATABASE_URL="postgres://<user>:<password>@127.0.0.1:5432/zaebingo_test" \
 ### Svelte 5 + Vite + Vitest (из директории `frontend/`)
 ```bash
 cd frontend
-npm run lint         # ESLint 9 + eslint-plugin-svelte
-npm run typecheck    # svelte-check --tsconfig ./jsconfig.json
+npm run lint          # ESLint 9 + eslint-plugin-svelte
+npm run typecheck     # svelte-check --tsconfig ./jsconfig.json
 npm run test:coverage # Vitest V8 (100% Statements / Branches / Functions / Lines across all src/**/*.{js,svelte})
-npm run build        # сборка в ../static/
+npm run test:e2e      # Playwright E2E в реальном Chromium (tests/e2e/zb.spec.ts)
+npm run build         # сборка в ../static/
 # или одной командой:
 npm run check
 ```

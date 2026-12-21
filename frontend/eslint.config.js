@@ -17,6 +17,6 @@ export default [
     },
   },
   {
-    ignores: ["coverage/**", "../static/**", "dist/**"],
+    ignores: ["coverage/**", "../static/**", "dist/**", "playwright-report/**", "test-results/**"],
   },
 ];

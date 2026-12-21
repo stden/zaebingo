@@ -273,39 +273,34 @@ mod tests {
         let url = test_pg_url();
         init_schema(&url).unwrap();
 
-        // Test query error inside load_settings via temporary dropped/renamed schema check on isolated run
-        run_pg(&url, |c| {
-            c.batch_execute(
-                "DELETE FROM public.app_settings WHERE key LIKE 'test_%'; \
-                 DELETE FROM public.zaebingo_decks WHERE id LIKE 'test:%';",
-            )
-            .expect("cleanup sql");
-            Ok(())
-        })
-        .unwrap();
+        let run_id = uuid::Uuid::new_v4();
+        let pin_key = format!("test_db_pin_{run_id}");
+        let bad_deck = format!("test:db:bad:{run_id}");
+        let deck1 = format!("test:db:{run_id}");
+        let ro_key = format!("test_db_ro_{run_id}");
 
         // Settings save + upsert + load
-        save_setting(&url, "test_pin", "111111").unwrap();
-        save_setting(&url, "test_pin", "424242").unwrap();
+        save_setting(&url, &pin_key, "111111").unwrap();
+        save_setting(&url, &pin_key, "424242").unwrap();
         let loaded = load_settings(&url);
-        assert_eq!(loaded.get("test_pin").map(String::as_str), Some("424242"));
+        assert_eq!(loaded.get(&pin_key).map(String::as_str), Some("424242"));
 
         // Invalid deck constraint returns DB error cleanly
-        assert!(upsert_deck(&url, "test:bad", "invalid_src", &json!([{}]), &json!([])).is_err());
+        assert!(upsert_deck(&url, &bad_deck, "invalid_src", &json!([{}]), &json!([])).is_err());
 
         // Missing deck -> Ok(None), upsert -> Ok(Some)
-        assert_eq!(get_deck(&url, "test:deck1").unwrap(), None);
+        assert_eq!(get_deck(&url, &deck1).unwrap(), None);
         let cards = json!([{ "name": "Личная", "rows": 4, "cols": 9, "songs": [], "marks": [] }]);
-        upsert_deck(&url, "test:deck1", "browser", &cards, &json!([false, true])).unwrap();
-        let fetched = get_deck(&url, "test:deck1").unwrap().unwrap();
+        upsert_deck(&url, &deck1, "browser", &cards, &json!([false, true])).unwrap();
+        let fetched = get_deck(&url, &deck1).unwrap().unwrap();
         assert_eq!(fetched["source"], "browser");
         assert_eq!(fetched["prize_marks"], json!([false, true]));
 
         // Recognitions append validation + roundtrip
-        assert!(append_recognition(&url, "test:deck1", &json!({ "title": "" })).is_err());
+        assert!(append_recognition(&url, &deck1, &json!({ "title": "" })).is_err());
         assert!(append_recognition(
             &url,
-            "test:deck1",
+            &deck1,
             &json!({ "id": "not-a-uuid", "artist": "ABBA", "title": "SOS", "source": "Shazam" })
         )
         .is_err());
@@ -313,7 +308,7 @@ mod tests {
         let ev_id = uuid::Uuid::new_v4().to_string();
         append_recognition(
             &url,
-            "test:deck1",
+            &deck1,
             &json!({
                 "id": ev_id,
                 "artist": "ABBA",
@@ -323,36 +318,38 @@ mod tests {
             }),
         )
         .unwrap();
-        let recs = list_recognitions(&url, "test:deck1").unwrap();
+        let recs = list_recognitions(&url, &deck1).unwrap();
         assert_eq!(recs.len(), 1);
         assert_eq!(recs[0]["title"], "Dancing Queen");
 
         // Empty/missing event id auto-generates UUID
         append_recognition(
             &url,
-            "test:deck1",
+            &deck1,
             &json!({ "artist": "ABBA", "title": "Waterloo" }),
         )
         .unwrap();
-        assert_eq!(list_recognitions(&url, "test:deck1").unwrap().len(), 2);
+        assert_eq!(list_recognitions(&url, &deck1).unwrap().len(), 2);
 
         // Trigger query errors cleanly against /postgres database (lacks app_settings & zaebingo_* tables)
         let missing_tables_url = url.replacen("/zaebingo_test", "/postgres", 1);
         assert!(load_settings(&missing_tables_url).is_empty());
-        assert!(get_deck(&missing_tables_url, "test:deck1").is_err());
-        assert!(list_recognitions(&missing_tables_url, "test:deck1").is_err());
+        assert!(get_deck(&missing_tables_url, &deck1).is_err());
+        assert!(list_recognitions(&missing_tables_url, &deck1).is_err());
 
         // Trigger write error cleanly via read-only transaction option
         let ro_url = format!("{url}?options=-cdefault_transaction_read_only%3Don");
         assert!(init_schema(&ro_url).is_err());
-        assert!(save_setting(&ro_url, "test_ro", "v").is_err());
+        assert!(save_setting(&ro_url, &ro_key, "v").is_err());
 
-        run_pg(&url, |c| {
-            c.batch_execute(
-                "DELETE FROM public.app_settings WHERE key LIKE 'test_%'; \
-                 DELETE FROM public.zaebingo_decks WHERE id LIKE 'test:%';",
+        run_pg(&url, move |c| {
+            c.execute(
+                "DELETE FROM public.app_settings WHERE key = $1",
+                &[&pin_key],
             )
-            .expect("cleanup sql");
+            .expect("cleanup setting");
+            c.execute("DELETE FROM public.zaebingo_decks WHERE id = $1", &[&deck1])
+                .expect("cleanup deck");
             Ok(())
         })
         .unwrap();
