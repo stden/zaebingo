@@ -281,6 +281,9 @@ describe("Modal & feature Svelte components", () => {
     await fireEvent.click(cfgView.getByText(/Личная 4×9/));
     await fireEvent.click(cfgView.getByText(/Командная 5×5/));
     await fireEvent.click(cfgView.getByText(/Демо-песни/));
+    await fireEvent.input(cfgView.container.querySelector('input[type="text"]'), { target: { value: "Тест" } });
+    await fireEvent.input(cfgView.getByLabelText("Строк"), { target: { value: "4" } });
+    await fireEvent.input(cfgView.getByLabelText("Столбцов"), { target: { value: "9" } });
     await fireEvent.submit(cfgView.container.querySelector("form"));
     await fireEvent.click(cfgView.getByText("📄 PDF бланк"));
     await fireEvent.click(cfgView.getByText("✅ PDF с отметками"));
@@ -310,6 +313,10 @@ describe("Modal & feature Svelte components", () => {
     store.openCellEditor(store.activeCard.id, 0);
     flushSync();
     store.saveCellEdit = vi.fn();
+    const cellInputs = cellView.container.querySelectorAll('input[type="text"]');
+    await fireEvent.input(cellInputs[0], { target: { value: "SOS" } });
+    await fireEvent.input(cellInputs[1], { target: { value: "ABBA" } });
+    await fireEvent.click(cellView.container.querySelector('input[type="checkbox"]'));
     await fireEvent.submit(cellView.container.querySelector("form"));
     expect(store.saveCellEdit).toHaveBeenCalled();
     await fireEvent.click(cellView.getByText("Отмена"));

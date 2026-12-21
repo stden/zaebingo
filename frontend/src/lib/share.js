@@ -112,7 +112,7 @@ export function normalizeImportedCard(raw) {
   const size = rows * cols;
   const name = String(raw.name || "").trim().slice(0, 32) || "Карточка";
 
-  let cells = null;
+  let cells;
   if (Array.isArray(raw.cells)) {
     cells = raw.cells.slice(0, size);
   } else if (Array.isArray(raw.songs)) {

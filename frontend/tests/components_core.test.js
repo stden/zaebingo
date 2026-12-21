@@ -116,8 +116,10 @@ describe("main.js, App.svelte, and core components", () => {
     store.closeModal();
 
     await fireEvent.click(view.getByText("Правила").closest("button"));
+    flushSync();
     expect(store.activeModal).toBe("rules");
-    store.closeModal();
+    await fireEvent.click(view.getByLabelText("Закрыть"));
+    expect(store.activeModal).toBeNull();
 
     await fireEvent.click(view.container.querySelector(".pill-count").closest("button"));
     expect(store.activeModal).toBe("library");
@@ -208,6 +210,10 @@ describe("main.js, App.svelte, and core components", () => {
     flushSync();
     store.openModal("pin");
     flushSync();
+    store.openModal("unknown");
+    flushSync();
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("pagehide"));
     globalThis.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ found: false }) });
     await store.openTrackDrawer({ title: "S", artist: "A", lyrics: ["L"] });
     flushSync();

@@ -650,8 +650,8 @@ export function createGameStore(recorder = new AudioRecorderController()) {
     autoStatusText = `Авто-Шазам: пауза ${left}с...`;
     clearInterval(autoCountdownTimer);
     autoCountdownTimer = setInterval(() => {
-      left--;
-      if (left > 0) autoStatusText = `Авто-Шазам: пауза ${left}с...`;
+      left = Math.max(1, left - 1);
+      autoStatusText = `Авто-Шазам: пауза ${left}с...`;
     }, 1000);
 
     clearTimeout(autoCycleTimer);

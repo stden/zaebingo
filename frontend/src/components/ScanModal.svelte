@@ -52,7 +52,7 @@
         <div class="spinner"></div>
         <p>Распознаю песни с фото карточки...</p>
       </div>
-    {:else if store.scanReviewData}
+    {:else}
       <div class="review-meta">
         <span>{`Найдено поле: ${store.scanReviewData.rows}×${store.scanReviewData.cols}`}</span>
         <span>{`Уверенность: ${store.scanReviewData.confidence || "high"}`}</span>

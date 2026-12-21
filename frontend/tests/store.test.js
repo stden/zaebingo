@@ -56,6 +56,8 @@ describe("store.svelte.js", () => {
     vi.useFakeTimers();
     const defaultRecStore = createGameStore();
     expect(defaultRecStore.savedPin).toBe("");
+    defaultRecStore.togglePreview("https://x/a.m4a");
+    defaultRecStore.handlePageHide();
     const rec = mockRecorder();
     const store = createGameStore(rec);
 
@@ -75,8 +77,10 @@ describe("store.svelte.js", () => {
     c1.cells[0] = { artist: "ABBA", title: "SOS", raw: "ABBA — SOS", marked: false };
 
     store.searchQuery = "abba";
+    store.shazamMatches = [{ cardId: c1.id, cellIndex: 0 }];
     expect(store.localMatches.length).toBe(2);
-    expect(store.otherTabsHits).toEqual([["Командная 5×5", 1]]);
+    expect(store.otherTabsHits).toEqual([["Командная 5×5", 2]]);
+    store.shazamMatches = [];
     expect(store.unmarkedLocal.length).toBe(2);
 
     // Toggle shared song cell mark -> marks both cards + triggers win overlay + atomic undo
@@ -92,6 +96,9 @@ describe("store.svelte.js", () => {
     expect(store.bingoOverlay).toBeNull();
     expect(store.game.prizeMarks[0]).toBe(true);
     store.claimPrizeForOverlay(); // null overlay no-op guard
+    store.bingoOverlay = { nextSlotIndex: -1, phrase: "Нет" };
+    store.claimPrizeForOverlay();
+    expect(store.bingoOverlay).toBeNull();
 
     // Repeated check on same win is skipped; duplicate toggle returns early; blank cell rejected
     store.toggleCellMark(c0.id, 0, true);
@@ -119,9 +126,13 @@ describe("store.svelte.js", () => {
     for (let i = 0; i < 9; i++) {
       c0.cells[i] = { artist: "", title: `Track ${i}`, raw: `Track ${i}`, marked: true };
     }
-    c0.cells[3].marked = false;
-    store.toggleCellMark(c0.id, 3, true);
-    expect(store.bingoOverlay.songs.some((s) => s.includes("Track 2"))).toBe(true);
+    c0.cells[0].marked = false;
+    c0.cells[9] = { artist: "", title: "ColA2", raw: "ColA2", marked: true };
+    c0.cells[18] = { artist: "", title: "ColA3", raw: "ColA3", marked: true };
+    c0.cells[27] = { artist: "", title: "ColA4", raw: "ColA4", marked: true };
+    store.game.celebratedKeys = [];
+    store.toggleCellMark(c0.id, 0, true);
+    expect(store.bingoOverlay.extraWins.length).toBeGreaterThanOrEqual(1);
     store.bingoOverlay = null;
 
     // Prize slots toggle, out-of-range guard, and all-exhausted state
@@ -187,7 +198,9 @@ describe("store.svelte.js", () => {
     store.applyBulkSongs("Updated", 4, 9, "   ");
     store.applyBulkSongs("TooBig", 2, 2, "1\n2\n3\n4\n5");
     store.applyBulkSongs("Updated", 4, 9, "A — B\nSolo");
+    store.game.celebratedKeys = [`${store.activeCard.id}:old`, "other:keep"];
     store.clearActiveCardMarks();
+    expect(store.game.celebratedKeys).toEqual(["other:keep"]);
 
     store.importCardJson("bad-json");
     store.importCardJson("null");
@@ -400,10 +413,21 @@ describe("store.svelte.js", () => {
     await store.loadPresetDeck("preset:notarray");
     expect(store.toastText).toContain("нет карточек");
 
+    globalThis.fetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ cards: [{ name: "DB2", rows: 4, cols: 9, songs: ["X"] }] }),
+    });
+    await store.loadPresetDeck("preset:noprizes");
+
     globalThis.fetch = vi.fn().mockResolvedValueOnce({ status: 401, ok: false });
     await store.loadPresetDeck();
     expect(store.activeModal).toBe("pin");
-    store.closeModal();
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ cards: [{ name: "Retry", rows: 4, cols: 9, songs: ["X"] }] }) });
+    await store.submitPin();
+    await vi.waitFor(() => expect(store.game.cards[0].name).toBe("Retry"));
 
     globalThis.fetch = vi.fn().mockResolvedValueOnce({
       status: 503,
@@ -420,6 +444,12 @@ describe("store.svelte.js", () => {
     globalThis.fetch = vi.fn().mockResolvedValueOnce({ status: 401, ok: false });
     await store.syncDeckToServer();
     expect(store.activeModal).toBe("pin");
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true }) });
+    await store.submitPin();
+    await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(2));
 
     globalThis.fetch = vi.fn().mockResolvedValueOnce({
       status: 500,
@@ -457,6 +487,10 @@ describe("store.svelte.js", () => {
 
     uploadCardPhoto.mockRejectedValueOnce(Object.assign(new Error("pin"), { status: 401 }));
     await store.handleScanFile(new Blob(["pic"]));
+    uploadCardPhoto.mockResolvedValueOnce({ rows: 2, cols: 2, cells: [] });
+    globalThis.fetch = vi.fn().mockResolvedValueOnce({ ok: true });
+    await store.submitPin();
+    await vi.waitFor(() => expect(store.scanStep).toBe("review"));
     uploadCardPhoto.mockRejectedValueOnce(new Error(""));
     await store.handleScanFile(new Blob(["pic"]));
 
@@ -475,6 +509,14 @@ describe("store.svelte.js", () => {
 
     globalThis.fetch = vi.fn().mockResolvedValueOnce({ status: 401, ok: false });
     await store.runShazamSearch("auth");
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ results: [] }) });
+    await store.submitPin();
+    await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(2));
+    await Promise.resolve();
+    await Promise.resolve();
     globalThis.fetch = vi.fn().mockRejectedValueOnce({});
     await store.runShazamSearch("err");
     expect(store.searchStatus.type).toBe("error");
@@ -488,6 +530,14 @@ describe("store.svelte.js", () => {
     await store.runShazamCharts("us");
     globalThis.fetch = vi.fn().mockResolvedValueOnce({ status: 401, ok: false });
     await store.runShazamCharts("gb");
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ results: [] }) });
+    await store.submitPin();
+    await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(2));
+    await Promise.resolve();
+    await Promise.resolve();
     globalThis.fetch = vi.fn().mockRejectedValueOnce({});
     await store.runShazamCharts("ee");
 
@@ -517,9 +567,23 @@ describe("store.svelte.js", () => {
     globalThis.fetch = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ found: false }) });
     await store.openTrackDrawer({ artist: "Q", title: "W", lyrics: [] });
 
-    // Track drawer 401 and generic error on needsPlain=true vs needsPlain=false
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ lyrics: [], synced_lyrics: "" }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ found: false }) });
+    await store.openTrackDrawer({ artist: "ABBA", title: "NoLyr", track_id: "78", lyrics: [] });
+
+    // Track drawer 401 (with pin retry callback) and generic error on needsPlain=true vs needsPlain=false
     globalThis.fetch = vi.fn().mockResolvedValueOnce({ status: 401, ok: false });
     await store.openTrackDrawer({ artist: "Q", title: "W", track_id: "1", lyrics: [] });
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ lyrics: ["L"] }) });
+    await store.submitPin();
+    await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(2));
+    await Promise.resolve();
+    await Promise.resolve();
     globalThis.fetch = vi.fn().mockRejectedValueOnce({});
     await store.openTrackDrawer({ artist: "Q", title: "W", lyrics: [] });
     expect(store.drawerLyricsError).toBe("Не удалось загрузить текст.");
@@ -589,12 +653,35 @@ describe("store.svelte.js", () => {
     await store.runSingleListen();
     expect(store.game.cards[0].cells[0].marked).toBe(true);
 
-    // Duplicate same track with fromAuto=true
+    // Duplicate same track with fromAuto=true + already-marked autoMark (0 new) + low-score autoMark + unmatched manual
     globalThis.fetch = vi.fn().mockResolvedValueOnce({
       ok: true,
       json: async () => ({ matched: true, track: { artist: "ABBA", title: "SOS" } }),
     });
     await store.runSingleListen({ fromAuto: true });
+
+    globalThis.fetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ matched: true, track: { artist: "ABBA", title: "SOS" } }),
+    });
+    await store.runSingleListen({ fromAuto: false });
+
+    store.game.cards[0].cells[2] = { artist: "Other", title: "Dancing Queen", raw: "Other — Dancing Queen", marked: false };
+    globalThis.fetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ matched: true, track: { artist: "ABBA", title: "Dancing Queen" } }),
+    });
+    await store.runSingleListen({ fromAuto: false });
+    expect(store.shazamMatches.length).toBeGreaterThan(0);
+    expect(store.shazamMatches[0].score).toBeGreaterThanOrEqual(0.62);
+    expect(store.shazamMatches[0].score).toBeLessThan(0.8);
+    expect(store.game.cards[0].cells[2].marked).toBe(false);
+
+    globalThis.fetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ matched: true, track: { artist: "NoHit", title: "ZZZZ" } }),
+    });
+    await store.runSingleListen({ fromAuto: false });
 
     // AutoMark false on active card, another card, and no matches
     store.setAutoMark(false);
@@ -640,6 +727,11 @@ describe("store.svelte.js", () => {
 
     rec.recordSample.mockRejectedValueOnce(Object.assign(new Error("pin"), { status: 401 }));
     await store.runSingleListen();
+    rec.recordSample.mockResolvedValueOnce({ blob: new Blob(["x"]), filename: "s.webm", hadSignal: false });
+    globalThis.fetch = vi.fn().mockResolvedValueOnce({ ok: true });
+    await store.submitPin();
+    await vi.waitFor(() => expect(store.recording).toBe(false));
+    await Promise.resolve();
 
     rec.recordSample.mockRejectedValueOnce({});
     await store.runSingleListen();
@@ -662,7 +754,7 @@ describe("store.svelte.js", () => {
     globalThis.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ matched: false }) });
     await store.startAutoShazam();
     await store.startAutoShazam(); // second call no-op
-    vi.advanceTimersByTime(6500);
+    vi.advanceTimersByTime(10000);
     await Promise.resolve();
     await Promise.resolve();
 

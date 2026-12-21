@@ -7,7 +7,7 @@
 - [Материал Gloss.ee о новогодней вечеринке ЗаеБинго в Таллинне](https://www.gloss.ee/2026/11/18/zaebingo-gotovit-rozhdestvenskuyu-vecherinku-snezhnaya-koroleva-vozdushnye-akrobaty-muzykalynaya-igra-i-sotni-podarkov/)
 - [Событие ЗаеБинго на Ticketshop.ee](https://ticketshop.ee/ru/events/106600)
 
-Приложение объединяет **Rust 1.100 (Axum + PostgreSQL)** и **Svelte 5 + Vite**: распознавайте играющие треки с микрофона как в Shazam, сканируйте бумажные бланки камерой (OpenAI Vision), генерируйте печатные PDF-бланки прямо в браузере, синхронизируйте колоды через PostgreSQL и подключайте AI-агентов по **MCP (`/mcp`)**.
+Приложение объединяет **Rust 1.100.1 (Axum + PostgreSQL)** и **Svelte 5.63 + Vite 8**: распознавайте играющие треки с микрофона как в Shazam, сканируйте бумажные бланки камерой (OpenAI Vision), генерируйте печатные PDF-бланки прямо в браузере, синхронизируйте колоды через PostgreSQL и подключайте AI-агентов по **MCP (`/mcp`)**.
 
 ---
 
@@ -212,7 +212,7 @@ TEST_DATABASE_URL="postgres://<user>:<password>@127.0.0.1:5432/zaebingo_test" \
 **Svelte 5 & JS (`frontend/`):**
 ```bash
 cd frontend
-npm run check     # eslint + svelte-check + vitest 100% coverage + vite build
-npm run test:e2e  # 7 браузерных E2E-тестов в Chromium (Playwright)
+npm run check     # eslint 10 + svelte-check (TS 7) + vitest 5 (100% coverage) + vite 8 build
+npm run test:e2e  # 8 браузерных E2E-тестов в Chromium (Playwright 1.66)
 ```
 Выполняет `eslint .`, `svelte-check`, `vitest run --coverage` (**100.00% Statements / Branches / Functions / Lines** без единого исключённого файла исходников, `27` тестов в `5` файлах), `vite build` и Playwright E2E (`tests/e2e/zb.spec.ts`).

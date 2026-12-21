@@ -208,6 +208,13 @@ describe("bingo.js", () => {
     expect(sim.oneAwayCount).toBeGreaterThanOrEqual(1);
     expect(sim.twoAwayCount).toBeGreaterThanOrEqual(1);
 
+    // Two rules sharing the same 1-away corner cell 0 (exercises hotSeen deduplication)
+    const sharedHot = createCard("4x9-hot", 4, 9, buildDemoCells(4, 9));
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 18, 27].forEach((i) => {
+      sharedHot.cells[i].marked = true;
+    });
+    expect(evaluateCard(sharedHot).hotTargets.filter((t) => t.idx === 0)).toHaveLength(1);
+
     // When Column prizes are exhausted, only Center remains winning
     const noColWin = evaluateCard(pCard, colExhausted);
     expect(noColWin.completedWins.map((w) => w.call)).toEqual(["В яблочко!"]);
@@ -332,11 +339,12 @@ describe("matcher.js", () => {
     card.cells[0] = { artist: "ABBA", title: "SOS", raw: "ABBA — SOS", marked: false };
     card.cells[1] = createEmptyCell();
     card.cells[2] = createEmptyCell();
-    expect(findMatchesAcrossCards([card], "SOS", "ABBA").length).toBe(1);
+    card.cells[4] = { artist: "ABBA", title: "SOS Remix", raw: "ABBA — SOS Remix", marked: false };
+    expect(findMatchesAcrossCards([card], "SOS", "ABBA").length).toBe(2);
     expect(searchCardsLocal([card], "")).toEqual([]);
-    expect(searchCardsLocal([card], "ABBA").length).toBe(1);
+    expect(searchCardsLocal([card], "ABBA").length).toBe(2);
     expect(searchCardsLocal([card], "totallymissingnomatch")).toEqual([]);
-    expect(searchCardsLocal([card], "abba").length).toBe(1);
+    expect(searchCardsLocal([card], "abba").length).toBe(2);
     // Fuzzy local search hit without substring containment
     card.cells[3] = { artist: "Qwerty", title: "Baterikaa", raw: "", marked: false };
     expect(searchCardsLocal([card], "Batareika").some((m) => m.cellIndex === 3)).toBe(true);

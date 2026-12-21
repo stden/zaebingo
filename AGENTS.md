@@ -4,8 +4,8 @@
 
 ## 1. Обзор проекта
 Веб-приложение и MCP-сервер для игры **«Музыкальное ЗаеБинго» & Shazam** (публичный домен задаётся через `PUBLIC_BASE_URL` / PostgreSQL `app_settings`):
-- **Backend:** Rust 1.100 (`src/*.rs`) — Axum REST API (`/api/*`), Streamable HTTP MCP (`/mcp`), Rust-фингерпринтинг аудио Shazam v2 (`src/signature.rs`, `src/shazam.rs`), OCR-распознавание карточек по фото (`src/ocr.rs`), PostgreSQL (`src/db.rs`, `src/config.rs`).
-- **Frontend:** Svelte 5 + Vite (`frontend/`) — интерфейс с рунами (`$state`/`$derived`), генератор печатных PDF 1.4 бланков (`frontend/src/lib/pdf.js`), собирается в `static/`.
+- **Backend:** Rust 1.100.1 (`src/*.rs`) — Axum REST API (`/api/*`), Streamable HTTP MCP (`/mcp`), Rust-фингерпринтинг аудио Shazam v2 (`src/signature.rs`, `src/shazam.rs`), OCR-распознавание карточек по фото (`src/ocr.rs`), PostgreSQL (`src/db.rs`, `src/config.rs`).
+- **Frontend:** Svelte 5.63 + Vite 8 (`frontend/`) — интерфейс с рунами (`$state`/`$derived`), генератор печатных PDF 1.4 бланков (`frontend/src/lib/pdf.js`), собирается в `static/`.
 
 ## 2. Официальные правила игры в коде
 При правках правил (`src/mcp.rs`, `frontend/src/lib/bingo.js`, `frontend/src/lib/store.svelte.js`) соблюдайте правила настоящего **«Музыкального ЗаеБинго»**:
@@ -37,11 +37,11 @@ TEST_DATABASE_URL="postgres://<user>:<password>@127.0.0.1:5432/zaebingo_test" \
 ### Svelte 5 + Vite + Vitest (из директории `frontend/`)
 ```bash
 cd frontend
-npm run lint          # ESLint 9 + eslint-plugin-svelte
-npm run typecheck     # svelte-check --tsconfig ./jsconfig.json
-npm run test:coverage # Vitest V8 (100% Statements / Branches / Functions / Lines across all src/**/*.{js,svelte})
-npm run test:e2e      # Playwright E2E в реальном Chromium (tests/e2e/zb.spec.ts)
-npm run build         # сборка в ../static/
+npm run lint          # ESLint 10 + eslint-plugin-svelte
+npm run typecheck     # svelte-check 4.8 + TypeScript 7 (--tsconfig ./jsconfig.json)
+npm run test:coverage # Vitest 5 V8 (100% Statements / Branches / Functions / Lines across all src/**/*.{js,svelte})
+npm run test:e2e      # Playwright 1.66 E2E в реальном Chromium (tests/e2e/zb.spec.ts, 8 тестов)
+npm run build         # Vite 8 сборка в ../static/
 # или одной командой:
 npm run check
 ```

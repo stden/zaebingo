@@ -219,4 +219,71 @@ test.describe("z.hara.center bingo E2E", () => {
     expect(download.suggestedFilename()).toBe("zaebingo-4x9.pdf");
     expect(errors).toEqual([]);
   });
+
+  test("enforces PIN gate on wrong code, unlocks with 123456, and opens Library modal", async ({ page }) => {
+    const errors = [];
+    page.on("pageerror", (err) => errors.push(err.message));
+
+    await page.route("**/api/config", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          backend: "rust-axum",
+          brand_name: "Z.HARA",
+          pin_required: true,
+          shazam_available: true,
+          ocr_available: true,
+          db_enabled: false,
+        }),
+      })
+    );
+    await page.route("**/api/pin/verify", async (route) => {
+      const payload = route.request().postDataJSON();
+      if (payload?.pin === "123456") {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ok: true }),
+        });
+      } else {
+        await route.fulfill({
+          status: 401,
+          contentType: "application/json",
+          body: JSON.stringify({ detail: "Неверный PIN-код" }),
+        });
+      }
+    });
+    await page.route("**/api/shazam/charts**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ tracks: [] }),
+      })
+    );
+
+    await page.goto("/");
+
+    // Open Library modal
+    await page.getByRole("button", { name: /📚/ }).click();
+    await expect(page.getByRole("heading", { name: /История и избранное/ })).toBeVisible();
+    await expect(page.getByText("История Shazam пока пуста.")).toBeVisible();
+    await page.getByRole("button", { name: "★ Избранное" }).click();
+    await page.getByRole("button", { name: "Закрыть" }).click();
+
+    // Trigger PIN-gated Shazam chart action
+    await page.getByRole("button", { name: /Поиск/ }).click();
+    await page.getByRole("button", { name: /Топ-чарт/ }).click();
+    await expect(page.getByRole("heading", { name: /Введите PIN-код/ })).toBeVisible();
+
+    await page.getByPlaceholder("••••").fill("0000");
+    await page.getByRole("button", { name: "Подтвердить" }).click();
+    await expect(page.locator(".error-text")).toContainText("Неверный PIN-код");
+
+    await page.getByPlaceholder("••••").fill("123456");
+    await page.getByRole("button", { name: "Подтвердить" }).click();
+    await expect(page.locator(".toast")).toContainText("PIN подтверждён!");
+    await expect(page.getByRole("heading", { name: /Введите PIN-код/ })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
 });

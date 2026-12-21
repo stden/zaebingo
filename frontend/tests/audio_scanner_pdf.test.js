@@ -104,9 +104,14 @@ describe("audio.js", () => {
     expect(onTick).toHaveBeenCalled();
     expect(trackStop).toHaveBeenCalled();
 
-    // Extra calls on inactive recorder
+    // Extra calls on inactive recorder + working AudioContext with no onLevel callback
     rec.stopEarly();
     rec.cancel();
+    const pNoCb = rec.recordSample({ durationMs: 1000 });
+    await vi.waitFor(() => expect(lastMr).toBeTruthy());
+    rafFn();
+    rec.stopEarly();
+    await pNoCb;
   });
 
   it("handles fallback mimes, missing analyser/timers, recorder errors, and cancel on active", async () => {
@@ -156,6 +161,7 @@ describe("audio.js", () => {
     globalThis.MediaRecorder = OggMR;
     const p2 = rec.recordSample({ durationMs: 1000 });
     await vi.waitFor(() => expect(lastMr).toBeTruthy());
+    rec.timerId = null;
     rec.stopEarly();
     expect(await p2).toBeNull();
 
@@ -217,6 +223,7 @@ describe("audio.js", () => {
     expect(player.toggle("")).toBe(false);
     expect(player.toggle("https://a/1.m4a")).toBe(true);
     expect(player.toggle("https://a/1.m4a")).toBe(false);
+    expect(player.toggle("https://a/1.m4a")).toBe(true);
     expect(player.toggle("https://a/2.m4a")).toBe(true);
 
     ["timeupdate", "ended", "pause", "play"].forEach((ev) => el.dispatchEvent(new Event(ev)));

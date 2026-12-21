@@ -1,4 +1,5 @@
 {
+  "contentMappers": [{ "package": "@sveltejs/ts-content-mapper" }],
   "compilerOptions": {
     "target": "ES2022",
     "module": "ESNext",
@@ -8,5 +9,5 @@
     "strict": false,
     "noEmit": true
   },
-  "include": ["src/**/*.js", "src/**/*.svelte"]
+  "include": ["src/**/*.js", "src/**/*.svelte", "src/**/*.d.ts"]
 }

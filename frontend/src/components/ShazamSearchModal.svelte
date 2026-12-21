@@ -56,10 +56,7 @@
     <div class="field-row two-col">
       <select
         class="select-input"
-        value={store.chartsCountry}
-        onchange={(e) => {
-          store.chartsCountry = e.currentTarget.value;
-        }}
+        bind:value={store.chartsCountry}
       >
         <option value="ee">Эстония</option>
         <option value="ru">Россия</option>

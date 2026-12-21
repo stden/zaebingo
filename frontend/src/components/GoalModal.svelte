@@ -66,8 +66,7 @@
       <span>Интервал Авто-Шазама (секунды)</span>
       <select
         class="select-input"
-        value={String(store.game.autoIntervalSec)}
-        onchange={(e) => store.setAutoInterval(e.currentTarget.value)}
+        bind:value={() => String(store.game.autoIntervalSec), (v) => store.setAutoInterval(v)}
       >
         <option value="10">10 сек</option>
         <option value="12">12 сек</option>
