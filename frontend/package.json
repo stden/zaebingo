@@ -13,6 +13,7 @@
     "test:e2e": "playwright test",
     "test:e2e:prod": "E2E_TARGET=prod playwright test",
     "test:coverage": "vitest run --coverage",
+    "bench": "vitest bench --run tests/benchmarks",
     "check": "npm run lint && npm run typecheck && npm run test:coverage && npm run build"
   },
   "devDependencies": {

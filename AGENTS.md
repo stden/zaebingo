@@ -31,15 +31,17 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 TEST_DATABASE_URL="postgres://<user>:<password>@127.0.0.1:5432/zaebingo_test" \
   cargo llvm-cov --show-missing-lines
+cargo bench --bench core_benchmarks
 ```
-Ожидаемый результат: **0 предупреждений Clippy** и **100.00%** по `Regions`, `Functions` и `Lines` во всех модулях.
+Ожидаемый результат: **0 предупреждений Clippy**, `33` теста (`24` unit + `2` `binary_e2e` + `1` `integration_api` + `6` `invariants_and_stress`) и **100.00%** по `Regions`, `Functions` и `Lines` во всех модулях.
 
 ### Svelte 5 + Vite + Vitest (из директории `frontend/`)
 ```bash
 cd frontend
 npm run lint          # ESLint 10 + eslint-plugin-svelte
 npm run typecheck     # svelte-check 4.8 + TypeScript 7 (--tsconfig ./jsconfig.json)
-npm run test:coverage # Vitest 5 V8 (100% Statements / Branches / Functions / Lines across all src/**/*.{js,svelte})
+npm run test:coverage # Vitest 5 V8 (100% Statements / Branches / Functions / Lines across all src/**/*.{js,svelte}, 35 тестов в 6 файлах)
+npm run bench         # Vitest 5 микробенчмарки (tests/benchmarks/core.bench.js)
 npm run test:e2e      # Playwright 1.66 E2E в реальном Chromium (tests/e2e/zb.spec.ts, 8 тестов)
 npm run build         # Vite 8 сборка в ../static/
 # или одной командой:
