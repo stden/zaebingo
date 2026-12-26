@@ -329,41 +329,43 @@ mod tests {
 
     #[test]
     fn test_postgres_settings_and_env_precedence() {
-        let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL must be set");
-        crate::db::init_schema(&url).unwrap();
-        crate::db::save_setting(&url, "cfg_test_pin", "424242").unwrap();
-        crate::db::save_setting(&url, "public_base_url", "https://example.org/").unwrap();
-        crate::db::save_setting(&url, "brand_name", "PGBrand").unwrap();
-        crate::db::save_setting(&url, "empty_val", "   ").unwrap();
+        let mock = crate::db::mock_pg::MockPgServer::start();
+        for url in std::iter::once(mock.url()).chain(std::env::var("TEST_DATABASE_URL")) {
+            crate::db::init_schema(&url).unwrap();
+            crate::db::save_setting(&url, "cfg_test_pin", "424242").unwrap();
+            crate::db::save_setting(&url, "public_base_url", "https://example.org/").unwrap();
+            crate::db::save_setting(&url, "brand_name", "PGBrand").unwrap();
+            crate::db::save_setting(&url, "empty_val", "   ").unwrap();
 
-        std::env::set_var("DATABASE_URL", &url);
-        std::env::set_var("PUBLIC_BASE_URL", "https://override.example/");
-        std::env::set_var("FFMPEG_TIMEOUT_SECS", "7");
-        std::env::set_var("MAX_UPLOAD_BYTES", "2048");
+            std::env::set_var("DATABASE_URL", &url);
+            std::env::set_var("PUBLIC_BASE_URL", "https://override.example/");
+            std::env::set_var("FFMPEG_TIMEOUT_SECS", "7");
+            std::env::set_var("MAX_UPLOAD_BYTES", "2048");
 
-        let s_custom = Settings::load();
-        assert_eq!(s_custom.public_base_url, "https://override.example");
-        assert_eq!(s_custom.brand_name, "PGBrand");
-        assert_eq!(s_custom.ffmpeg_timeout_secs, 7);
-        assert_eq!(s_custom.max_upload_bytes, 2048);
+            let s_custom = Settings::load();
+            assert_eq!(s_custom.public_base_url, "https://override.example");
+            assert_eq!(s_custom.brand_name, "PGBrand");
+            assert_eq!(s_custom.ffmpeg_timeout_secs, 7);
+            assert_eq!(s_custom.max_upload_bytes, 2048);
 
-        std::env::remove_var("PUBLIC_BASE_URL");
-        std::env::set_var("FFMPEG_TIMEOUT_SECS", "0");
-        std::env::set_var("MAX_UPLOAD_BYTES", "0");
-        let s_from_db = Settings::load();
-        assert_eq!(s_from_db.public_base_url, "https://example.org");
-        assert_eq!(s_from_db.ffmpeg_timeout_secs, 15);
-        assert_eq!(s_from_db.max_upload_bytes, 12 * 1024 * 1024);
+            std::env::remove_var("PUBLIC_BASE_URL");
+            std::env::set_var("FFMPEG_TIMEOUT_SECS", "0");
+            std::env::set_var("MAX_UPLOAD_BYTES", "0");
+            let s_from_db = Settings::load();
+            assert_eq!(s_from_db.public_base_url, "https://example.org");
+            assert_eq!(s_from_db.ffmpeg_timeout_secs, 15);
+            assert_eq!(s_from_db.max_upload_bytes, 12 * 1024 * 1024);
 
-        let loaded = crate::db::load_settings(&url);
-        assert_eq!(cfg_or(&loaded, "NO_SUCH_ENV", "empty_val", "def"), "def");
-        assert_eq!(
-            cfg_or(&loaded, "NO_SUCH_ENV", "cfg_test_pin", "def"),
-            "424242"
-        );
+            let loaded = crate::db::load_settings(&url);
+            assert_eq!(cfg_or(&loaded, "NO_SUCH_ENV", "empty_val", "def"), "def");
+            assert_eq!(
+                cfg_or(&loaded, "NO_SUCH_ENV", "cfg_test_pin", "def"),
+                "424242"
+            );
 
-        std::env::remove_var("DATABASE_URL");
-        std::env::remove_var("FFMPEG_TIMEOUT_SECS");
-        std::env::remove_var("MAX_UPLOAD_BYTES");
+            std::env::remove_var("DATABASE_URL");
+            std::env::remove_var("FFMPEG_TIMEOUT_SECS");
+            std::env::remove_var("MAX_UPLOAD_BYTES");
+        }
     }
 }

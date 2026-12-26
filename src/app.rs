@@ -1119,99 +1119,118 @@ mod tests {
         );
 
         // Oversized uploads -> 413 + PostgreSQL deck & recognition HTTP tests
-        let test_db = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL must be set");
-        let (tiny_base, tiny_static, tiny_tx, tiny_h, tiny_up_tx, tiny_up_h) =
-            spawn_test_app(10, test_db).await;
+        let mock_pg = db::mock_pg::MockPgServer::start();
+        let mut tiny_handles = Vec::new();
+        for test_db in std::iter::once(mock_pg.url()).chain(std::env::var("TEST_DATABASE_URL")) {
+            let (tiny_base, tiny_static, tiny_tx, tiny_h, tiny_up_tx, tiny_up_h) =
+                spawn_test_app(10, test_db).await;
 
-        let deck_id = format!("test:http:{}", uuid::Uuid::new_v4());
-        assert_eq!(
-            client
-                .get(format!("{tiny_base}/api/decks/{deck_id}"))
-                .header("X-Access-Pin", "654321")
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            404
-        );
-        assert_eq!(
-            client
-                .get(format!("{tiny_base}/api/decks/%20"))
-                .header("X-Access-Pin", "654321")
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            422
-        );
-        assert_eq!(
-            client
-                .put(format!("{tiny_base}/api/decks/{deck_id}"))
-                .header("X-Access-Pin", "654321")
-                .json(&json!({ "cards": [{ "name": "Личная" }] }))
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            200
-        );
-        assert_eq!(
-            client
-                .get(format!("{tiny_base}/api/decks/{deck_id}"))
-                .header("X-Access-Pin", "654321")
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            200
-        );
-        assert_eq!(
-            client
-                .put(format!("{tiny_base}/api/decks/bad"))
-                .header("X-Access-Pin", "654321")
-                .json(&json!({ "source": "bad", "cards": [{}] }))
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            422
-        );
-        let ev = uuid::Uuid::new_v4().to_string();
-        assert_eq!(
-            client.post(format!("{tiny_base}/api/recognitions/{deck_id}")).header("X-Access-Pin", "654321").json(&json!({ "id": ev, "artist": "ABBA", "title": "SOS", "source": "Shazam", "cells": [] })).send().await.unwrap().status(),
-            200
-        );
-        assert_eq!(
-            client
-                .post(format!("{tiny_base}/api/recognitions/{deck_id}"))
-                .header("X-Access-Pin", "654321")
-                .json(&json!({ "title": "" }))
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            422
-        );
-        assert_eq!(
-            client
-                .get(format!("{tiny_base}/api/recognitions/{deck_id}"))
-                .header("X-Access-Pin", "654321")
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            200
-        );
-        assert_eq!(
-            client
-                .get(format!("{tiny_base}/api/recognitions/%20"))
-                .header("X-Access-Pin", "654321")
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            422
-        );
+            let deck_id = format!("test:http:{}", uuid::Uuid::new_v4());
+            assert_eq!(
+                client
+                    .get(format!("{tiny_base}/api/decks/{deck_id}"))
+                    .header("X-Access-Pin", "654321")
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                404
+            );
+            assert_eq!(
+                client
+                    .get(format!("{tiny_base}/api/decks/%20"))
+                    .header("X-Access-Pin", "654321")
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                422
+            );
+            assert_eq!(
+                client
+                    .put(format!("{tiny_base}/api/decks/{deck_id}"))
+                    .header("X-Access-Pin", "654321")
+                    .json(&json!({ "cards": [{ "name": "Личная" }] }))
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                200
+            );
+            assert_eq!(
+                client
+                    .get(format!("{tiny_base}/api/decks/{deck_id}"))
+                    .header("X-Access-Pin", "654321")
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                200
+            );
+            assert_eq!(
+                client
+                    .put(format!("{tiny_base}/api/decks/bad"))
+                    .header("X-Access-Pin", "654321")
+                    .json(&json!({ "source": "bad", "cards": [{}] }))
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                422
+            );
+            let ev = uuid::Uuid::new_v4().to_string();
+            assert_eq!(
+                client
+                    .post(format!("{tiny_base}/api/recognitions/{deck_id}"))
+                    .header("X-Access-Pin", "654321")
+                    .json(&json!({ "id": ev, "artist": "ABBA", "title": "SOS", "source": "Shazam", "cells": [] }))
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                200
+            );
+            assert_eq!(
+                client
+                    .post(format!("{tiny_base}/api/recognitions/{deck_id}"))
+                    .header("X-Access-Pin", "654321")
+                    .json(&json!({ "title": "" }))
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                422
+            );
+            assert_eq!(
+                client
+                    .get(format!("{tiny_base}/api/recognitions/{deck_id}"))
+                    .header("X-Access-Pin", "654321")
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                200
+            );
+            assert_eq!(
+                client
+                    .get(format!("{tiny_base}/api/recognitions/%20"))
+                    .header("X-Access-Pin", "654321")
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                422
+            );
+            tiny_handles.push((
+                tiny_base,
+                tiny_static,
+                tiny_tx,
+                tiny_h,
+                tiny_up_tx,
+                tiny_up_h,
+            ));
+        }
+        let tiny_base = tiny_handles[0].0.clone();
         let big_img = reqwest::multipart::Form::new().part(
             "image",
             reqwest::multipart::Part::bytes(vec![1u8; 64]).file_name("big.png"),
@@ -1453,11 +1472,13 @@ mod tests {
         let _ = srv_h.await;
         let _ = up_tx.send(());
         let _ = up_h.await;
-        let _ = tiny_tx.send(());
-        let _ = tiny_h.await;
-        let _ = tiny_up_tx.send(());
-        let _ = tiny_up_h.await;
         let _ = std::fs::remove_dir_all(&static_dir);
-        let _ = std::fs::remove_dir_all(&tiny_static);
+        for (_, tiny_static, tiny_tx, tiny_h, tiny_up_tx, tiny_up_h) in tiny_handles {
+            let _ = tiny_tx.send(());
+            let _ = tiny_h.await;
+            let _ = tiny_up_tx.send(());
+            let _ = tiny_up_h.await;
+            let _ = std::fs::remove_dir_all(&tiny_static);
+        }
     }
 }
