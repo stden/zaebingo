@@ -1,0 +1,19 @@
+{
+  "name": "ЗаеБинго · Shazam Помощник",
+  "short_name": "ЗаеБинго",
+  "description": "Помощник для игры в Музыкальное ЗаеБинго: AI-скан карточек, полный Shazam, авто-прослушка, тексты песен и трекер бинго.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b0a14",
+  "theme_color": "#0b0a14",
+  "lang": "ru",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

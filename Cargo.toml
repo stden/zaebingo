@@ -1,0 +1,38 @@
+[package]
+name = "zb-server"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+axum = { version = "0.8", features = ["multipart"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "time", "net", "signal", "io-util"] }
+tower-http = { version = "0.7", features = ["fs"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "query", "multipart", "gzip", "deflate", "http2"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+rustfft = "6.4"
+crc32fast = "1.5"
+flate2 = "1.1"
+base64 = "0.23"
+subtle = "2.6"
+uuid = { version = "1", features = ["v4"] }
+postgres = { version = "0.19", features = ["with-serde_json-1"] }
+
+[dev-dependencies]
+criterion = "0.8"
+
+[[bench]]
+name = "core_benchmarks"
+harness = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

@@ -1,0 +1,15 @@
+target/
+bin/
+data/
+static/
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+*.log
+tmp/
+frontend/node_modules/
+frontend/coverage/
+frontend/playwright-report/
+frontend/test-results/
